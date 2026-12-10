@@ -64,7 +64,7 @@ export class Particles {
     const PW = Math.max(1, Math.round(W / cellPx)), PH = Math.max(1, Math.round(H / cellPx)), nc = PW * PH;
     this.PW = PW; this.PH = PH; this.nc = nc; this.cellW = W / PW; this.cellH = H / PH;
     this.centers = new Float32Array(nc * 2); this.rank = new Float32Array(nc); this.thr = new Float32Array(nc);
-    this.e = new Float32Array(nc); this.tgt = new Float32Array(nc); this.covIdx = new Uint16Array(nc);
+    this.e = new Float32Array(nc); this.tgt = new Float32Array(nc); this.e2 = new Float32Array(nc); this.tgt2 = new Float32Array(nc); this.covIdx = new Uint16Array(nc);
     for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
       const c = y * PW + x;
       this.centers[2 * c] = (x + 0.5) * this.cellW; this.centers[2 * c + 1] = (y + 0.5) * this.cellH;
@@ -98,8 +98,8 @@ export class Particles {
   update(dt, now, slots, cfg, W, H) {
     this.layout(W, H, cfg.cellPx);
     this._flows(slots, dt, W, H);
-    const PW = this.PW, PH = this.PH, nc = this.nc, cw = this.cellW, ch = this.cellH, tgt = this.tgt, e = this.e, rank = this.rank;
-    tgt.fill(0);
+    const PW = this.PW, PH = this.PH, nc = this.nc, cw = this.cellW, ch = this.cellH, tgt = this.tgt, e = this.e, rank = this.rank, tgt2 = this.tgt2, e2 = this.e2;
+    tgt.fill(0); tgt2.fill(0);
     for (let s = 0; s < MAXP; s++) {
       const sl = slots[s]; if (sl.state === 'free' || sl.f <= 0.001 || !sl.n) continue;
       if (sl.dirty) this._core(sl);
@@ -120,10 +120,13 @@ export class Particles {
           const v01 = rb >= 0 && xl ? dn[rb + x0] : 0, v11 = rb >= 0 && xr ? dn[rb + x0 + 1] : 0;
           let m = ((v00 + (v10 - v00) * fx) * (1 - fy) + (v01 + (v11 - v01) * fx) * fy) * (1 / 255);
           if (m < 0.02) continue;
+          const m0 = gam === 2.2 ? m : Math.pow(m, gam * (1 / 2.2));   // il nucleo extra segue lo stesso gradiente (a 2.2 = invariato)
           if (gam !== 1) m = Math.pow(m, gam);
           const c = cy * PW + cx;
           // fattore di formazione = moltiplicatore globale (densita' + opacita'), bloccato a 1 a formazione completa
           let k = (f - rank[c] * 0.5) * 2; k = k < 0 ? 0 : k > 1 ? 1 : k;
+          // layer di micro-particelle del nucleo: sale con coreDepth (0.5 -> 0.95), indipendente dalla saturazione del layer base
+          let b = (m0 - 0.5) * (1 / 0.45); b = b <= 0 ? 0 : b >= 1 ? 1 : b * b * (3 - 2 * b); b *= k; if (b > tgt2[c]) tgt2[c] = b;
           // attivazione probabilistica: la cella si accende solo se coreDensity supera la sua soglia fissa
           const on = (m - thr[c]) * 12 + 0.5; if (on <= 0) continue;
           const v = (on > 1 ? 1 : on) * (0.7 + 0.3 * m) * k; if (v > tgt[c]) tgt[c] = v;     // unione delle persone: nessun taglio, nessuna sovraesposizione
@@ -138,6 +141,7 @@ export class Particles {
       v = t > v ? v + (t - v) * kUp : t + (v - t) * dec;
       if (v < 0.004) v = 0;
       e[c] = v;
+      const t2 = tgt2[c]; let w = e2[c]; w = t2 > w ? w + (t2 - w) * kUp : t2 + (w - t2) * dec; e2[c] = w < 0.004 ? 0 : w;
       if (v > 0.25) cov[covIdx[c]] += v;
     }
     // nebbia che dà corpo alle sagome: normalizza + sfoca (box 5x5)

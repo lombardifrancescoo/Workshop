@@ -72,15 +72,19 @@ void main(){ float d=length(gl_PointCoord-.5)*2.; float a=smoothstep(1.,.55,d)*v
 
 const C_VS = `#version 300 es
 precision highp float;
-in vec2 aCell; in vec3 aRnd; in float aE;
-uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr; uniform int uNT; uniform vec4 uT[5];
+in vec2 aCell; in vec3 aRnd; in float aE; in float aE2;
+uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr, uCore; uniform int uNT; uniform vec4 uT[5];
 uniform vec3 uBody, uGrain;
 out vec4 vCol;
 ${NOISE}
 void main(){
-  if(aE < 0.01){ gl_Position = vec4(2.,2.,2.,1.); gl_PointSize = 0.; vCol = vec4(0); return; }
+  int layer = gl_InstanceID;           // 0 = particella di base; 1..3 = micro-particelle extra nel nucleo
+  vec3 r = layer == 0 ? aRnd : fract(aRnd + float(layer)*vec3(0.618, 0.382, 0.771));
+  float aEv = aE;
+  if(layer > 0){ float v = uCore*aE2 - float(layer-1); aEv = (v <= 0. || r.x > v) ? 0. : 0.55 + 0.45*aE2; }
+  if(aEv < 0.01){ gl_Position = vec4(2.,2.,2.,1.); gl_PointSize = 0.; vCol = vec4(0); return; }
   // casualita' per-particella da attributi (NON da hash(gl_VertexID): con id grandi perde precisione e diventa costante)
-  vec3 r = aRnd;
+  float aE_ = aEv;
   float t = uTime*0.10*uFloat;
   vec2 n = vec2(vnoise(aCell*0.006 + vec2(t, 3.1)), vnoise(aCell*0.006 + vec2(7.7, -t))) - 0.5;   // deriva coerente, lenta
   vec2 m = vec2(vnoise(r.xy*40. + vec2(t*1.7, 0.)), vnoise(r.yz*40. + vec2(0., t*1.7) + 11.)) - 0.5; // deriva individuale
@@ -90,14 +94,14 @@ void main(){
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
   // polvere finissima come in ref_1 / ref_7: quasi tutti i granuli di ~1-2px, rari quelli piu' morbidi
   float sz = 0.55 + 0.35*r.z + 0.9*r.z*r.z*r.z*r.z;
-  sz *= mix(0.5, 1.25, smoothstep(0.1, 0.95, aE));       // perimetro: grani piu' piccoli; centro: piu' presenti
+  sz *= mix(0.5, 1.25, smoothstep(0.1, 0.95, aE_));       // perimetro: grani piu' piccoli; centro: piu' presenti
   gl_PointSize = max(1.2, uSize * sz * uDpr);
   // porosita' organica: zone piu' fitte e piu' rade a bassa frequenza (interno "vellutato" come ref_7)
   float tone = vnoise(aCell*0.012 + vec2(t*1.5, -t)) * 0.55 + vnoise(aCell*0.045 - vec2(t, t*0.7)) * 0.45;
   float op = (0.4 + 0.9*tone) * (0.75 + 0.25*fract(r.x*17.3));
   vec3 c = mix(uBody, uGrain, step(0.92, fract(r.y*13.7))*0.5);
-  c = mix(c, uBody*1.2, smoothstep(0.55, 1., aE)*0.55);
-  vCol = vec4(c, clamp(aE*op*1.1, 0., 0.95));
+  c = mix(c, uBody*1.2, smoothstep(0.55, 1., aE_)*0.55);
+  vCol = vec4(c, clamp(aE_*op*1.1, 0., 0.95));
 }`;
 
 const S_VS = `#version 300 es
@@ -173,6 +177,9 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufCell);
     this.bufE = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferData(gl.ARRAY_BUFFER, ps.e.byteLength, gl.DYNAMIC_DRAW);
     this._attr(this.cp.p, 'aE', 1, 4, 0);
+    if (this.bufE2) gl.deleteBuffer(this.bufE2);
+    this.bufE2 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE2); gl.bufferData(gl.ARRAY_BUFFER, ps.e2.byteLength, gl.DYNAMIC_DRAW);
+    this._attr(this.cp.p, 'aE2', 1, 4, 0);
   }
 
   resize() {
@@ -211,10 +218,12 @@ export class Renderer {
 
     gl.useProgram(this.cp.p); gl.bindVertexArray(this.vaoC);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE2); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e2);
     const c = this.cp.u, cell = ps.cellW;
     gl.uniform1i(c.uNT, ps.nT); gl.uniform4fv(c['uT[0]'] || null, ps.uT); gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
     gl.uniform1f(c.uSize, Math.max(1.2, (0.55 + 1.5 * cfg.grainSize * (H / 1080)))); gl.uniform1f(c.uDpr, this.dpr);
     gl.uniform3fv(c.uBody, pal.body); gl.uniform3fv(c.uGrain, pal.grain);
-    gl.drawArrays(gl.POINTS, 0, ps.nc);
+    gl.uniform1f(c.uCore, cfg.coreDens);
+    gl.drawArraysInstanced(gl.POINTS, 0, ps.nc, 4);   // 4 strati: base + 3 micro-particelle extra nel nucleo
   }
 }

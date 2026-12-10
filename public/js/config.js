@@ -18,6 +18,7 @@ export const DEFAULTS = {
   particles: 60000,    // particelle della grana di sfondo
   cellPx: 3,           // passo della griglia di grana delle sagome (px): 1 particella per cella
   edgeGrad: 2.2,       // gradiente centro->bordo della point cloud (alto = bordo piu' rado)
+  coreDens: 2.0,       // densita' del nucleo: micro-particelle extra dove coreDepth e' alto (0.5x..3x)
   haloInt: 0.4,        // intensita' degli aloni colorati dello sfondo
   floatSpeed: 1.0,     // velocita' della fluttuazione lenta dentro la cella
   bgDensity: 1.0,      // densita' grana di sfondo
