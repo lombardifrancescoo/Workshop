@@ -5,6 +5,7 @@ import { Tracker } from './tracker.js';
 import { startCamera } from './detector.js';
 import { DetectClient } from './detect-client.js';
 import { buildPanel } from './panel.js';
+import { startAudio, setPeople } from '../src/audio.js';
 
 const canvas = document.getElementById('c'), video = document.getElementById('cam'), statEl = () => document.getElementById('stat');
 const app = { cfg: loadConfig(), tracker: new Tracker(), status: 'avvio…', real: 0 };
@@ -48,8 +49,8 @@ function frame() {
   // il tracker riceve le detections solo quando sono nuove
   const dets = app.detNew ? realDets : []; app.detNew = false;
   app.tracker.update(dets, now, dt, cfg);
-  app.count = Math.min(MAXP, app.tracker.count);
-  if (app.count !== shown) { shown = app.count; countEl.textContent = shown; }
+  app.count = Math.min(MAXP, manualCount ?? app.tracker.count);
+  if (app.count !== shown) { shown = app.count; countEl.textContent = shown; setPeople(shown); }   // 1 persona = 1 strumento
 
   // 2) particelle + colori
   ps.update(dt, now, app.tracker.slots, cfg, W, H);
@@ -65,15 +66,26 @@ function frame() {
 }
 
 // UI: H pannello, F fullscreen, cursore nascosto a riposo
-let panelOpen = false; const panelEl = document.getElementById('panel');
+let panelOpen = false, manualCount = null; const panelEl = document.getElementById('panel');
+// Un gesto dell'utente (F, doppio click, primo click/tasto) porta a schermo intero E avvia la musica:
+// il browser non permette né fullscreen né audio senza gesto, quindi basta uno solo di questi.
+const hintEl = document.getElementById('hint');
+function bootAudio() {
+  startAudio().then(() => hintEl.classList.add('hide')).catch(e => { console.error(e); showErr('errore audio: ' + (e.message || e)); });
+}
+function toggleFullscreen() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); }
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
   if (e.key === 'h' || e.key === 'H') { panelOpen = !panelOpen; panelEl.classList.toggle('open', panelOpen); }
-  if (e.key === 'f' || e.key === 'F') { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+  if (e.key === 'f' || e.key === 'F') { toggleFullscreen(); bootAudio(); }
+  else if (/^[0-5]$/.test(e.key)) manualCount = Number(e.key);   // test senza webcam: 0-5 simula le persone, Esc torna alla webcam
+  else if (e.key === 'Escape') manualCount = null;
 });
+addEventListener('fullscreenchange', () => { if (document.fullscreenElement) bootAudio(); });   // anche se si entra in fullscreen da altrove (es. F11)
+addEventListener('pointerdown', bootAudio, { once: true });
 let cursorT; addEventListener('mousemove', () => { document.body.style.cursor = 'default'; clearTimeout(cursorT); cursorT = setTimeout(() => { if (!panelOpen) document.body.style.cursor = 'none'; }, 2000); });
 document.body.style.cursor = 'none';
-addEventListener('dblclick', () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); });
+addEventListener('dblclick', () => { toggleFullscreen(); bootAudio(); });
 
 requestAnimationFrame(frame);
 app.startCamera();
