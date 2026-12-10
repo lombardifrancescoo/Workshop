@@ -2,6 +2,7 @@ import { initStrudel, evaluate, samples, getAudioContext, getSuperdoughAudioCont
 import { registerSoundfonts } from '@strudel/soundfonts';
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import song from './song.strudel.js?raw';
+import { PersonTracker } from './tracker.js';
 
 // ─────────────── Configurazione ───────────────
 const ORDER = ['bass', 'keys', 'drums', 'guitar', 'synth']; // 1 persona → 1° strumento, ecc.
@@ -94,33 +95,41 @@ async function startPose() {
     baseOptions: { modelAssetPath: '/models/pose_landmarker_lite.task', delegate },
     runningMode: 'VIDEO',
     numPoses: MAX_PEOPLE,
+    // soglie più basse del default (0.5): il tracker filtra i falsi positivi (CONFIRM_HITS), il detector perde meno persone
+    minPoseDetectionConfidence: 0.3,
+    minPosePresenceConfidence: 0.3,
+    minTrackingConfidence: 0.3,
   });
   try { return await make('GPU'); } catch { return await make('CPU'); }
 }
 
-function draw(poses) {
+// Disegna i track: riquadro pieno = rilevato in questo frame, tratteggiato = tenuto vivo dal tracker
+function draw(tracks) {
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   ctx2d.clearRect(0, 0, canvas.width, canvas.height);
   ctx2d.lineWidth = 3; ctx2d.strokeStyle = '#7CFFB2'; ctx2d.fillStyle = '#7CFFB2';
   ctx2d.font = '20px system-ui';
-  poses.forEach((lm, i) => {
-    const xs = lm.map(p => p.x * canvas.width), ys = lm.map(p => p.y * canvas.height);
-    const x0 = Math.min(...xs), y0 = Math.min(...ys);
-    ctx2d.strokeRect(x0, y0, Math.max(...xs) - x0, Math.max(...ys) - y0);
+  tracks.forEach(t => {
+    const x0 = t.box.x0 * canvas.width, y0 = t.box.y0 * canvas.height;
+    ctx2d.setLineDash(t.lost ? [10, 8] : []);
+    ctx2d.strokeRect(x0, y0, (t.box.x1 - t.box.x0) * canvas.width, (t.box.y1 - t.box.y0) * canvas.height);
     // il canvas è specchiato via CSS: il numero va ri-specchiato per restare leggibile
     ctx2d.save(); ctx2d.translate(x0 + 6, y0 + 22); ctx2d.scale(-1, 1);
-    ctx2d.fillText(String(i + 1), 0, 0); ctx2d.restore();
+    ctx2d.fillText(String(t.id), 0, 0); ctx2d.restore();
   });
+  ctx2d.setLineDash([]);
 }
 
 async function loop(landmarker) {
+  const tracker = new PersonTracker();
   let lastTime = -1;
   const tick = () => {
     if (video.readyState >= 2 && video.currentTime !== lastTime) {
       lastTime = video.currentTime;
       const res = landmarker.detectForVideo(video, performance.now());
-      draw(res.landmarks);
-      updateCount(Math.min(manual ?? res.landmarks.length, MAX_PEOPLE));
+      const { tracks, count } = tracker.update(res.landmarks, performance.now());
+      draw(tracks);
+      updateCount(Math.min(manual ?? count, MAX_PEOPLE));
     } else if (manual !== null) {
       updateCount(manual);
     }
