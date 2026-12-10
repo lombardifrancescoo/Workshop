@@ -1,13 +1,13 @@
 // MATH HOUSE — 124 BPM, in La maggiore
 // house in 4/4 sotto, poliritmi math rock sopra (7 contro 16, 5 contro 8)
 //
-// Versione per l'installazione: i 5 strumenti sono 5 pattern indipendenti, ognuno con un
-// volume controllabile in tempo reale (vol('nome')). Il tempo NON si ferma mai: gli strumenti
-// "spenti" continuano a girare a volume 0, quindi entrano sempre in sincrono con il brano.
-// Fuori dall'installazione (es. strudel.cc) vol() vale 1 e suonano tutti.
+// Versione per l'installazione: i 5 strumenti sono 5 pattern indipendenti,
+// ognuno su un proprio orbit (1 basso, 2 tastiera, 3 batteria, 4 chitarra, 5 synth), così main.js
+// può dissolvere il volume di ogni strumento in tempo reale a livello Web Audio.
+// Il tempo NON si ferma mai: gli strumenti "spenti" girano a volume 0 e rientrano in sincrono.
+// Fuori dall'installazione (es. strudel.cc) non c'è nessun controllo e suonano tutti.
 setcpm(124/4)
 
-const vol = k => signal(() => globalThis.__vol?.[k] ?? 1)
 
 const prog = "<A^9 E^7 F#m9 C#m7>"
 
@@ -32,7 +32,7 @@ const basso = note(`<
   .attack(.02).decay(0).sustain(1).release(.08)
   .legato(1)       // ogni nota occupa tutta la sua durata: il suono è continuo
   .gain(.9)
-  .postgain(vol('bass'))
+  .orbit(1)
 
 // ── 2) TASTIERA ────────────────────────────
 // stab di Rhodes con ritmo 3+3+3+3+4
@@ -42,7 +42,7 @@ const tastiera = chord(prog)
   .s("gm_epiano1")
   .gain(.55)
   .room(.3)
-  .postgain(vol('keys'))
+  .orbit(2)
 
 // ── 3) BATTERIA ────────────────────────────
 // un unico stack: kick, clap, open hat, hi-hat, rimshot
@@ -57,7 +57,7 @@ const batteria = stack(
   s("hh*16").bank("RolandTR909").gain("[.25 .45]*8").cut(1),
   // rimshot in 7 su una griglia da 16: si sposta a ogni battuta
   s("{rim ~ rim ~ ~ rim ~}%16").bank("RolandTR909").gain(.5)
-).postgain(vol('drums'))
+).orbit(3)
 
 // ── 4) CHITARRA ────────────────────────────
 // arpeggio in tapping: una cellula di 7 note sui sedicesimi (7 contro 16)
@@ -67,7 +67,7 @@ const chitarra = n("{0 4 2 6 3 7 5}%16")
   .gain(.7)
   .delay(.3).delaytime(.363).delayfeedback(.35)
   .room(.25)
-  .postgain(vol('guitar'))
+  .orbit(4)
 
 // ── 5) SYNTH ───────────────────────────────
 // arpeggio di 5 note sugli ottavi (5 contro 8), filtro che si apre lentamente
@@ -79,6 +79,6 @@ const synth = n("{0 3 1 4 2}%8")
   .gain(.5)
   .pan(sine.range(.3, .7).slow(4))
   .delay(.25).delaytime(.242)
-  .postgain(vol('synth'))
+  .orbit(5)
 
 $: stack(basso, tastiera, batteria, chitarra, synth)

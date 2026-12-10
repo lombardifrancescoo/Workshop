@@ -1,4 +1,4 @@
-import { initStrudel, evaluate, samples, getAudioContext, initAudio } from '@strudel/web/web.mjs'; // sorgente non pre-impacchettato: condivide una sola istanza di core/superdough con soundfonts
+import { initStrudel, evaluate, samples, getAudioContext, getSuperdoughAudioController, initAudio } from '@strudel/web/web.mjs'; // sorgente non pre-impacchettato: condivide una sola istanza di core/superdough con soundfonts
 import { registerSoundfonts } from '@strudel/soundfonts';
 import { FilesetResolver, PoseLandmarker } from '@mediapipe/tasks-vision';
 import song from './song.strudel.js?raw';
@@ -6,28 +6,32 @@ import song from './song.strudel.js?raw';
 // ─────────────── Configurazione ───────────────
 const ORDER = ['bass', 'keys', 'drums', 'guitar', 'synth']; // 1 persona → 1° strumento, ecc.
 const MAX_PEOPLE = 5;
-const UP_MS = 600;     // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
-const DOWN_MS = 1800;  // una persona in meno deve mancare per 1.8 s prima di spegnere (tollera movimenti/occlusioni)
-const FADE_MS = 1200;  // durata del fade di volume di ogni strumento (ms)
+const UP_MS = 600;       // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
+const DOWN_MS = 300;     // una persona in meno deve mancare per 0.3 s prima di spegnere (tollera micro-perdite di tracking)
+const FADE_IN_MS = 1000; // fade-in di uno strumento che entra
+const FADE_OUT_MS = 400; // fade-out di uno strumento che esce (parte subito, non aspetta la fine della nota)
 const DS = 'https://raw.githubusercontent.com/felixroos/dough-samples/main';
+const ORBIT = { bass: 1, keys: 2, drums: 3, guitar: 4, synth: 5 }; // stessi numeri di .orbit(n) in song.strudel.js
 
-// ─────────────── Volumi reattivi ───────────────
-// Il brano legge globalThis.__vol[nome] a ogni nota (vedi vol() in song.strudel.js).
-// Il tempo non viene mai fermato: cambiamo solo il volume, con rampa lineare → niente click.
-const target = Object.fromEntries(ORDER.map(k => [k, 0]));
-globalThis.__vol = Object.fromEntries(ORDER.map(k => [k, 0]));
+// ─────────────── Volumi in tempo reale (Web Audio) ───────────────
+// Ogni strumento suona su un proprio orbit di superdough; qui ne rampiamo il GainNode di uscita.
+// Il fade è a livello di segnale continuo: parte subito, anche in mezzo a una nota lunga del basso.
+// Il tempo del brano non viene mai toccato: gli strumenti spenti girano a volume 0.
+function orbitGain(k) {
+  return getSuperdoughAudioController().getOrbit(ORBIT[k], [0, 1]).output.gain;
+}
 
-let lastTick = performance.now();
-setInterval(() => {
-  const now = performance.now();
-  const step = (now - lastTick) / FADE_MS;
-  lastTick = now;
-  for (const k of ORDER) {
-    const cur = globalThis.__vol[k];
-    const t = target[k];
-    globalThis.__vol[k] = cur < t ? Math.min(t, cur + step) : Math.max(t, cur - step);
-  }
-}, 30);
+function prepareOrbits() {
+  for (const k of ORDER) orbitGain(k).value = 0; // crea gli orbit già muti: nessun lampo a volume pieno
+}
+
+function fadeTo(k, level) {
+  const g = orbitGain(k), ac = getAudioContext(), now = ac.currentTime;
+  const dur = (level > g.value ? FADE_IN_MS : FADE_OUT_MS) / 1000;
+  g.cancelScheduledValues(now);
+  g.setValueAtTime(g.value, now);
+  g.linearRampToValueAtTime(level, now + dur);
+}
 
 // ─────────────── UI ───────────────
 const $ = id => document.getElementById(id);
@@ -37,7 +41,7 @@ const chips = Object.fromEntries([...document.querySelectorAll('.chip')].map(c =
 function setActiveCount(n) {
   ORDER.forEach((k, i) => {
     const on = i < n;
-    target[k] = on ? 1 : 0;
+    if (chips[k].classList.contains('on') !== on) fadeTo(k, on ? 1 : 0);
     chips[k].classList.toggle('on', on);
   });
 }
@@ -51,8 +55,8 @@ function updateCount(raw) {
   if (raw !== pending) { pending = raw; pendingSince = now; }
   const wait = pending > stable ? UP_MS : DOWN_MS;
   if (pending !== stable && now - pendingSince >= wait) {
-    // si sale/scende di un gradino alla volta, così l'ordine di ingresso resta cumulativo e fluido
-    stable += Math.sign(pending - stable);
+    // in salita un gradino alla volta (ingressi scaglionati); in discesa tutto subito al nuovo conteggio
+    stable = pending > stable ? stable + 1 : pending;
     pendingSince = now;
     setActiveCount(stable);
     $('count').firstChild.nodeValue = String(stable);
@@ -79,6 +83,7 @@ async function startAudio() {
   const ac = getAudioContext(); console.log('audio ctx:', ac.state);
   if (ac.state === 'suspended') await ac.resume();
   await initAudio();      // carica gli AudioWorklet di superdough sul contesto appena creato
+  prepareOrbits();
   await evaluate(song);   // parte subito con tutti gli strumenti a volume 0
 }
 
