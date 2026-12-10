@@ -26,6 +26,7 @@ export const DEFAULTS = {
   trailSpeed: 0.6,     // velocita'/quantita' scia
   colorTime: 1.2,      // durata transizione colore (s)
   grace: 0.5,          // secondi di tolleranza prima di considerare uscita
+  audioReact: 1.0,     // quanto la musica modula la grafica (0 = per niente)
   detectFps: 25,
   mirror: true,
   deviceId: '',

@@ -20,5 +20,12 @@ button{background:#333;color:#eee;border:0;border-radius:5px;padding:3px 9px;cur
 .cw input[type=text]{width:54px;background:#222;color:#eee;border:1px solid #444;border-radius:3px;font:10px monospace;padding:1px 2px}
 .reset{margin-top:12px;width:100%}
 #err{position:fixed;left:20px;bottom:14px;color:#fff;background:rgba(160,0,0,.75);font:12px system-ui;padding:4px 8px;border-radius:4px;display:none;pointer-events:none}
-#hint{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);color:#fff;background:rgba(0,0,0,.45);font:14px system-ui,sans-serif;padding:8px 16px;border-radius:999px;pointer-events:none;transition:opacity .6s}
-#hint.hide{opacity:0}
+/* audio: pulsante di avvio e indicatore strumenti (tasto I per nasconderlo) */
+#start{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:5;font:500 20px system-ui,sans-serif;padding:16px 32px;
+ border-radius:999px;border:1px solid #fff;background:rgba(0,0,0,.35);color:#fff;cursor:pointer;backdrop-filter:blur(6px)}
+#start:hover{background:#fff;color:#000}
+#hud{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:6px;pointer-events:none;transition:opacity .4s}
+#hud.hidden{opacity:0}
+#hud .chip{padding:4px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.35);color:rgba(255,255,255,.45);
+ font:12px system-ui,sans-serif;transition:all .4s;text-shadow:0 1px 6px rgba(0,0,0,.4)}
+#hud .chip.on{border-color:#fff;background:rgba(255,255,255,.85);color:#000;text-shadow:none}
