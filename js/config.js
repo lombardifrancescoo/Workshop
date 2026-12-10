@@ -1,0 +1,50 @@
+// Configurazione, palette e persistenza (localStorage)
+export const MAXP = 5;          // persone tracciate contemporaneamente
+export const GW = 256, GH = 144; // griglia delle maschere (spazio schermo)
+
+export const STATE_NAMES = ['Viola (0-1)', 'Blu (2)', 'Verde (3)', 'Giallo (4)', 'Rosso (5)'];
+
+// per ogni stato: sfondo A, sfondo B, grana di sfondo, grana della sagoma
+export const DEFAULT_COLORS = [
+  ['#07041f', '#9a38c0', '#8d5af0', '#f79ee0'], // viola  (ref_2)
+  ['#c4ecf8', '#6cc3ee', '#2a4df0', '#0e1ab0'], // blu    (ref_3)
+  ['#e6f6e8', '#b6e0bd', '#5aa655', '#3b8a44'], // verde  (ref_4)
+  ['#f8ee6e', '#eb9f3c', '#e0562f', '#cf4426'], // giallo (ref_5)
+  ['#f58a4c', '#f3b85c', '#b02c16', '#2a0b08'], // rosso  (ref_6)
+];
+
+export const DEFAULTS = {
+  particles: 120000,   // particelle totali
+  bodyShare: 1.0,      // quota di particelle (per slot) usata dalle sagome
+  bgDensity: 1.0,      // densita' grana di sfondo
+  grainSize: 1.0,      // dimensione dei punti
+  flowSpeed: 1.0,      // velocita' del fluire dello sfondo
+  haze: 0.35,          // nebbia che dà corpo alla sagoma
+  sizeStart: 0.30,     // altezza bbox (0-1) a cui inizia la formazione
+  sizeFull: 0.70,      // altezza bbox a cui la sagoma e' completa
+  trailLife: 3.0,      // persistenza scia (s)
+  trailSpeed: 0.6,     // velocita'/quantita' scia
+  colorTime: 1.2,      // durata transizione colore (s)
+  grace: 0.5,          // secondi di tolleranza prima di considerare uscita
+  detectFps: 25,
+  mirror: true,
+  deviceId: '',
+  colors: DEFAULT_COLORS.map(c => c.slice()),
+};
+
+const KEY = 'corridoio-installazione-v1';
+
+export function loadConfig() {
+  const cfg = JSON.parse(JSON.stringify(DEFAULTS));
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) || '{}');
+    for (const k in cfg) if (k in s && k !== 'colors') cfg[k] = s[k];
+    if (Array.isArray(s.colors)) s.colors.forEach((c, i) => { if (cfg.colors[i] && Array.isArray(c)) c.forEach((h, j) => { if (/^#[0-9a-f]{6}$/i.test(h)) cfg.colors[i][j] = h; }); });
+  } catch (e) { /* ignore */ }
+  return cfg;
+}
+export function saveConfig(cfg) { try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) { /* ignore */ } }
+export function resetConfig(cfg) { localStorage.removeItem(KEY); Object.assign(cfg, JSON.parse(JSON.stringify(DEFAULTS))); }
+
+export function hexToRgb(h) { return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]; }
+export function stateForCount(n) { return n <= 1 ? 0 : Math.min(n, 5) - 1; }
