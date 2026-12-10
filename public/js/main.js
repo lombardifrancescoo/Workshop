@@ -5,6 +5,7 @@ import { Tracker } from './tracker.js';
 import { startCamera } from './detector.js';
 import { DetectClient } from './detect-client.js';
 import { buildPanel } from './panel.js';
+import { createDebug } from './debug.js';
 
 const canvas = document.getElementById('c'), video = document.getElementById('cam'), statEl = () => document.getElementById('stat');
 const app = { cfg: loadConfig(), tracker: new Tracker(), status: 'avvio…', real: 0 };
@@ -12,6 +13,7 @@ const client = new DetectClient();
 const errEl = document.getElementById('err');
 function showErr(t) { errEl.textContent = t; errEl.style.display = 'block'; }
 const renderer = new Renderer(canvas);
+const dbg = createDebug();   // overlay di debug della rilevazione (tasto D)
 let ps;
 
 app.reallocate = () => { ps = new Particles(app.cfg.particles); app.ps = ps; renderer.setParticles(ps); };
@@ -103,7 +105,7 @@ function frame() {
   // il tracker riceve le detections solo quando sono nuove
   const dets = app.detNew ? realDets : []; app.detNew = false;
   app.tracker.update(dets, now, dt, cfg);
-  if (r && r.poses) app.tracker.applyPoses(r.poses, now, cfg);   // mani alzate per slot (nuove ogni ~3 frame di inferenza)
+  if (r && r.poses) { app.tracker.applyPoses(r.poses, now, cfg); dbg.setPoses(r.poses, now); }   // mani alzate per slot (nuove ogni ~3 frame di inferenza)
   app.count = Math.min(MAXP, app.tracker.count);
   publishBus(now, dt, W, H);
   const shownCount = app.audio?.started ? app.audio.count : bus.stable;   // con l'audio attivo = strumenti accesi; altrimenti conteggio stabile del tracker
@@ -123,6 +125,8 @@ function frame() {
   stepPalette(dt);
   renderer.draw(ps, vc.synthLift ? lift(pal, vc.synthLift) : pal, vc, now % 4000, Math.min(1, dens));
 
+  dbg.draw(app.tracker.slots, realDets, now, cfg);
+
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
   if (panelOpen) statEl().textContent = `${fps.toFixed(0)} fps · reali ${app.real} · Persone rilevate: ${shownCount} (tracker ${bus.count}) | Stato colore: ${STATE_NAMES[app.state]} | Livelli audio attivi: ${app.audio ? Object.values(app.audio.levels).filter(v => v > 0.05).length : 0} · ${app.status} · video ${video.videoWidth}x${video.videoHeight} rs${video.readyState} · ${client.mode}/${client.delegate || client.det?.delegate || '-'} · inferenza ${client.stat.total ?? 0}ms (${client.stat.ips ?? 0}/s) · box ${client.stat.boxes ?? 0} · mani [${app.tracker.slots.map(s => (s.handL ? 'L' : '-') + (s.handR ? 'R' : '-')).join(' ')}] · audio ${app.audio?.started ? 'on' : 'off'} [${app.audio ? Object.values(app.audio.levels).map(v => v.toFixed(2)).join(' ') : '-'}]`;
   requestAnimationFrame(frame);
@@ -134,6 +138,7 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
   if (e.key === 'h' || e.key === 'H') { panelOpen = !panelOpen; panelEl.classList.toggle('open', panelOpen); }
   if (e.key === 'f' || e.key === 'F') { toggleFullscreen(); bootAudio(); }
+  if (e.key === 'd' || e.key === 'D') dbg.toggle();
 });
 // Fullscreen e audio hanno bisogno entrambi di un gesto dell'utente: un solo gesto (F, doppio click,
 // primo click, o fullscreen da altrove come F11) li fa partire insieme. Il click sul pulsante di avvio
