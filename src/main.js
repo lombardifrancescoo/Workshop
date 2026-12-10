@@ -106,6 +106,7 @@ const presentSince = new Map(); // id → quando è stata vista per la prima vol
 
 // prossimità → volume: smoothstep tra PROX_MIN_H e PROX_MAX_H, resa più ripida da VOLUME_CURVE (>1),
 // su un'escursione ampia (di default da 0.18 a 1.18: ~16 dB tra lontano e vicino)
+function proxOf(h) { const c = cfgv(); return smoothstep(num(c.PROX_MIN_H, 0.3), num(c.PROX_MAX_H, 0.7), h); }   // 0 = lontano, 1 = vicino
 function levelFor(h) {
   const c = cfgv(), lo = num(c.VOLUME_MIN, 0.18), hi = num(c.VOLUME_MAX, 1.18);
   const t = Math.pow(smoothstep(num(c.PROX_MIN_H, 0.3), num(c.PROX_MAX_H, 0.7), h), num(c.VOLUME_CURVE, 1.4));
@@ -128,7 +129,7 @@ function occludedBy(a, sources) {
 // (quelli "in uscita" non contano: la grafica li accompagna fuori, l'audio li gestisce con la logica sotto).
 function realSources(app, t) {
   const out = app.tracker.slots.map((s, i) => ({
-    id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h }, hr: s.handR, hl: s.handL,
+    id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h },
     present: s.state === 'active' && (s.held || t - s.lastSeen <= SEEN_S),   // 'held': nascosta/persa dal detector ma ancora presente
   }));
   // persone nascoste dentro una sagoma fusa: il tracker ne vede una sola, ma le teste (tracker.crowd) sono di più.
@@ -140,14 +141,13 @@ function realSources(app, t) {
   }
   return out;
 }
-// test senza webcam: N persone finte, tutte a media distanza; tasti R / L alzano la mano destra / sinistra di tutte
-const manualHands = { r: false, l: false };
+// test senza webcam: N persone finte, tutte a media distanza
 function manualSources(n) {
-  return Array.from({ length: n }, (_, i) => ({ id: 'm' + i, hits: 1e9, present: true, hr: manualHands.r, hl: manualHands.l, box: { cx: (i + 0.5) / n, cy: 0.5, w: 0.15, h: 0.5 } }));
+  return Array.from({ length: n }, (_, i) => ({ id: 'm' + i, hits: 1e9, present: true, box: { cx: (i + 0.5) / n, cy: 0.5, w: 0.15, h: 0.5 } }));
 }
 
 // ─────────────── Mani → effetti ───────────────
-// Mano destra = effetto 1, sinistra = effetto 2 (vedi FX_MAP). Il valore va ai nodi con una rampa morbida.
+// Vicinanza = intensita' (0..1): effetto 1 = primo di FX_MAP, effetto 2 = secondo (vedi FX_MAP). Il valore va ai nodi con una rampa morbida.
 // Il "sustain" della tastiera (sinistra) passa invece da globalThis.__fx, letto dal pattern a ogni nota.
 const fxKeys = { target: 0, cur: 0 };
 globalThis.__fx = { keysSustain: 0 };
@@ -155,7 +155,7 @@ function setFx(a, r, l) {
   const I = num(cfgv().FX_INTENSITY, 1), [er, el] = fx[a.k];
   if (a.fr !== r) { a.fr = r; er?.set(r * I); }
   if (a.fl !== l) { a.fl = l; if (el) el.set(l * I); else if (a.k === 'keys') fxKeys.target = l * Math.min(1, I); }
-  chips[a.k].dataset.r = r ? '1' : '0'; chips[a.k].dataset.l = l ? '1' : '0';
+  chips[a.k].dataset.r = r > 0.05 ? '1' : '0'; chips[a.k].dataset.l = l > 0.05 ? '1' : '0';
 }
 
 function releaseAssignment(a) {
@@ -228,7 +228,10 @@ function updatePeople(sources, now) {
   for (const a of assignments) {
     if (a.hold) continue;
     const src = a.id != null ? byId.get(a.id) : null;
-    if (src && src.present) setFx(a, !!src.hr, !!src.hl);
+    if (!src || !src.present) continue;
+    // niente mani: gli effetti seguono la vicinanza alla webcam (come il volume). Effetto 1 cresce subito, effetto 2 solo da meta' strada.
+    const t = proxOf(a.box.h);
+    setFx(a, Math.round(t * 20) / 20, Math.round(smoothstep(0.5, 1, t) * 20) / 20);
   }
   audio.count = assignments.length;
 }
@@ -239,8 +242,6 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;          // non interferire con il pannello colori (tasto H)
   if (e.key === 'Escape') manual = null;
   else if (/^[0-5]$/.test(e.key)) manual = Number(e.key);
-  else if (e.key === 'r' || e.key === 'R') manualHands.r = !manualHands.r;   // test: mano destra alzata
-  else if (e.key === 'l' || e.key === 'L') manualHands.l = !manualHands.l;   // test: mano sinistra alzata
   else if (e.key === 'i' || e.key === 'I') document.getElementById('hud').classList.toggle('hidden');
 });
 

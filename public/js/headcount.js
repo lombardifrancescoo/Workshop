@@ -16,12 +16,12 @@ const MAX_PARTS = 3;
 // buffer riusati: nessuna allocazione a ogni frame
 const top = new Int16Array(GW), cnt = new Uint16Array(GW), raw = new Float32Array(GW), sm = new Float32Array(GW);
 
-export function countPeople(d) {
+// Profilo dall'alto della sagoma: per ogni colonna, quanto in alto arriva la maschera rispetto alla base del blob.
+// Riempie i buffer di modulo (raw = grezzo, sm = media mobile su 5 colonne) e ritorna { W, maxS } (0 se non utilizzabile).
+let profW = 0, profMax = 0;
+function profile(d) {
   const n = d.n, idx = d.idx;
   const gx0 = Math.max(0, Math.floor(d.x0 * GW)), gx1 = Math.min(GW, Math.ceil(d.x1 * GW)), W = gx1 - gx0;
-  const H = (d.y1 - d.y0) * GH;
-  if (W < 12 || W < MIN_ASPECT * H) return 1;
-
   top.fill(10000, 0, W); cnt.fill(0, 0, W);
   let yBot = 0;
   for (let j = 0; j < n; j++) {
@@ -31,10 +31,19 @@ export function countPeople(d) {
   }
   let maxS = 0;
   for (let x = 0; x < W; x++) raw[x] = cnt[x] >= 3 ? yBot - top[x] : 0;
-  for (let x = 0; x < W; x++) {                       // media mobile su 5 colonne
+  for (let x = 0; x < W; x++) {
     let a = 0, k = 0; for (let i = -2; i <= 2; i++) { const q = x + i; if (q >= 0 && q < W) { a += raw[q]; k++; } }
     sm[x] = a / k; if (sm[x] > maxS) maxS = sm[x];
   }
+  profW = W; profMax = maxS;
+}
+
+export function countPeople(d) {
+  const W0 = Math.min(GW, Math.ceil(d.x1 * GW)) - Math.max(0, Math.floor(d.x0 * GW));
+  const H = (d.y1 - d.y0) * GH;
+  if (W0 < 12 || W0 < MIN_ASPECT * H) return 1;
+  profile(d);
+  const W = profW, maxS = profMax;
   if (maxS < 20) return 1;
 
   const cand = [];                                    // massimi locali, dal più alto

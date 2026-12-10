@@ -37,10 +37,6 @@ export const DEFAULTS = {
   VOLUME_CURVE: 1.4,   // esponente della curva di prossimita' (1 = smoothstep, >1 = piu' ripida verso il vicino)
   HOLD_MS: 4000,       // quanto tempo uno strumento resta congelato se la sua persona e' coperta da un'altra
   OCCLUSION_OVERLAP_MIN: 0.30, // quota dell'area della persona persa coperta dalla persona piu' vicina
-  // mani alzate (PoseLandmarker) → effetti audio: mano destra = effetto 1, sinistra = effetto 2
-  HAND_RAISE_MARGIN: 0.04, // il polso deve stare sopra la spalla di almeno questa frazione dell'altezza immagine
-  HAND_UP_MS: 120,         // la mano deve restare alzata per questo tempo prima di contare (anti-sfarfallio)
-  HAND_DOWN_MS: 250,       // ...e abbassata per questo tempo prima di spegnere l'effetto
   FX_INTENSITY: 1.0,       // intensita' (wet) di tutti gli effetti: 0 = nessun effetto, 1 = default, >1 = piu' estremi
   detectFps: 25,
   mirror: true,
