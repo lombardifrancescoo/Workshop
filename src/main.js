@@ -15,7 +15,7 @@ import { FX_MAP } from './effects.js';
 // ─────────────── Configurazione ───────────────
 const ORDER = ['bass', 'keys', 'drums', 'guitar', 'synth']; // 1 persona → 1° strumento, ecc.
 const MAX_PEOPLE = ORDER.length; // al massimo 5 persone/strumenti (come MAXP del tracker)
-const UP_MS = 600;      // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
+const UP_MS = 600;       // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
 const DOWN_MS = 300;     // una persona in meno deve mancare per 0.3 s prima di spegnere (tollera micro-perdite di tracking)
 const FADE_IN_MS = 1000; // fade-in di uno strumento che entra
 const FADE_OUT_MS = 400; // fade-out di uno strumento che esce (parte subito, non aspetta la fine della nota)
