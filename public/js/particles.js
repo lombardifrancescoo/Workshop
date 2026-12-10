@@ -7,7 +7,7 @@
 import { MAXP, GW, GH } from './config.js';
 
 export const CW = 96, CH = 54;
-const BR = 7;   // raggio (celle maschera) del blur largo che da' il nucleo pieno al centro del corpo   // griglia della "nebbia" che dà corpo alle sagome
+const BR = 10;   // raggio (celle maschera) del blur largo che da' il nucleo pieno al centro del corpo   // griglia della "nebbia" che dà corpo alle sagome
 
 export class Particles {
   constructor(N) {
@@ -15,6 +15,8 @@ export class Particles {
     this.cov = new Float32Array(CW * CH); this.covU8 = new Uint8Array(CW * CH);
     this.cellPx = 0; this._W = 0; this._H = 0; this.PW = 0; this.PH = 0; this.nc = 0; this.version = 0;
     this.cellW = 1; this.cellH = 1;
+    this.G = 0; this.nT = 0; this.nS = 0; this.nD = 0;   // cattura delle particelle di sfondo + flussi di duplicazione
+    this.uT = new Float32Array(20); this.uS = new Float32Array(20); this.uD = new Float32Array(20); this.uDS = new Float32Array(5);
     this.tA = new Float32Array(GW * GH); this.tB = new Float32Array(GW * GH);
   }
 
@@ -42,7 +44,7 @@ export class Particles {
     }
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.3) / 0.65, nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
-      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.55 + 0.45 * nuc);   // 0..255: corpo quasi pieno, interno appena piu' poroso
+      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.12 + 0.88 * nuc);   // coreDepth: ~1 sull'asse del corpo, ~0.1 sul perimetro
     }
     sl.dirty = false;
   }
@@ -72,8 +74,28 @@ export class Particles {
     return true;
   }
 
+  // Ciclo di vita delle particelle: G = quota di sfondo catturata (segue la formazione della prima persona, resta a 1 finche'
+  // c'e' qualcuno, torna a 0 in ~3 s quando esce l'ultimo). Le persone successive si formano duplicando le sagome gia' presenti:
+  // flussi sorgente -> destinazione finche' la loro formazione non e' completa.
+  _flows(slots, dt, W, H) {
+    let maxF = 0, nT = 0, nS = 0, nD = 0; const T = this.uT, S = this.uS, D = this.uD, DS = this.uDS;
+    for (let i = 0; i < MAXP; i++) {
+      const sl = slots[i]; if (sl.state === 'free') continue;
+      if (sl.f > maxF) maxF = sl.f;
+      if (sl.f <= 0.001) continue;
+      const cx = sl.cx * W, cy = sl.cy * H, hx = Math.max(8, sl.w * W * 0.32), hy = Math.max(8, sl.h * H * 0.38);
+      if (nT < 5) { const o = nT++ * 4; T[o] = cx; T[o + 1] = cy; T[o + 2] = hx; T[o + 3] = hy; }
+      if ((sl.state === 'active' || sl.state === 'exiting') && sl.f >= 0.6 && nS < 5) { const o = nS++ * 4; S[o] = cx; S[o + 1] = cy; S[o + 2] = hx; S[o + 3] = hy; }
+      if (sl.state === 'active' && sl.f < 0.995 && nD < 5) { const o = nD * 4; D[o] = cx; D[o + 1] = cy; D[o + 2] = hx; D[o + 3] = hy; DS[nD++] = Math.pow(1 - sl.f, 0.8); }
+    }
+    if (nT > 0) this.nT = nT;                  // senza persone si tengono gli ultimi bersagli: le particelle tornano da li' allo sfondo
+    this.nS = nS; this.nD = nD;
+    this.G = maxF >= this.G ? maxF : Math.max(maxF, this.G - dt / 3);
+  }
+
   update(dt, now, slots, cfg, W, H) {
     this.layout(W, H, cfg.cellPx);
+    this._flows(slots, dt, W, H);
     const PW = this.PW, PH = this.PH, nc = this.nc, cw = this.cellW, ch = this.cellH, tgt = this.tgt, e = this.e, rank = this.rank;
     tgt.fill(0);
     for (let s = 0; s < MAXP; s++) {

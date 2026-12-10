@@ -18,12 +18,12 @@ void main(){
   float t = uTime*0.03*uFlow; vec2 q = vec2(uv.x*asp, uv.y)*1.2;
   vec2 w = vec2(vnoise(q+vec2(0.,t)), vnoise(q+vec2(5.2,1.3-t)));
   float n = vnoise(q*1.1 + w*1.8 + t*0.6)*0.65 + vnoise(q*2.3 - w + t)*0.35;
-  vec3 col = mix(uA, uB, smoothstep(0.25,0.75,n));
+  vec3 col = uA + uB * (smoothstep(0.38, 0.82, n) * 0.85);   // base nera profonda + aloni scuri morbidi
   float cov = texture(uCov, uv).r;
   float gr = hash(gl_FragCoord.xy + floor(uTime*14.)*17.3);
   float h = pow(smoothstep(0.0, 1.0, cov), 1.4) * uHaze * (0.45 + 1.1*gr);
   col = mix(col, uBody, h);
-  col += (gr-0.5)*0.07;
+  col += (gr-0.5)*0.02;
   col *= 1.0 - 0.08*dot(uv-0.5, uv-0.5)*2.;
   o = vec4(col,1);
 }`;
@@ -31,7 +31,7 @@ void main(){
 const P_VS = `#version 300 es
 precision highp float;
 in vec2 aBase; in float aSeed;
-uniform vec2 uRes; uniform float uTime, uFlow, uDens, uSize, uDpr;
+uniform vec2 uRes; uniform float uTime, uFlow, uDens, uSize, uDpr, uG; uniform int uNT; uniform vec4 uT[5];
 uniform vec3 uGrain, uBody;
 out vec4 vCol;
 ${NOISE}
@@ -47,10 +47,21 @@ void main(){
   float vis = (1.-smoothstep(uDens-0.06, uDens, aSeed)) * (0.25 + 0.75*smoothstep(0.22,0.72,cl));
   float ph = aSeed*60.;
   vec2 pos = bg*uRes + vec2(sin(uTime*1.3+ph), cos(uTime*1.1+ph*1.7)) * 1.2;
+  // cattura: la particella parte dallo sfondo e converge dentro la sagoma man mano che questa si forma (uG)
+  float cq = clamp(uG*1.3 - aSeed*0.3, 0., 1.), keep = 1.;
+  if(cq > 0. && uNT > 0){
+    int ti = min(int(fract(aSeed*7.13)*float(uNT)), uNT-1); vec4 bx = uT[ti];
+    float ang = 6.2832*fract(aSeed*91.7), rr = sqrt(fract(aSeed*53.3));
+    vec2 tp = bx.xy + vec2(cos(ang), sin(ang))*rr*bx.zw, d = tp - pos, perp = vec2(-d.y, d.x);
+    float e = cq*cq*(3.-2.*cq);
+    pos = mix(pos, tp, e) + perp*sin(3.14159*e)*0.28*(fract(aSeed*29.1)-0.5)*2.;
+    keep = 1. - smoothstep(0.72, 1., cq);
+  }
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
   gl_PointSize = uSize * (0.75 + 0.7*fract(aSeed*7.31)) * uDpr;
   vec3 c = mix(uGrain, uBody, step(0.9, fract(aSeed*13.7))*0.6);   // pochi punti piu' scuri nel fondo
-  vCol = vec4(c, 0.75*vis);
+  vCol = vec4(c, 0.75*vis*keep);
+  if(vCol.a < 0.01){ gl_Position = vec4(2.,2.,2.,1.); gl_PointSize = 0.; }
 }`;
 const P_FS = `#version 300 es
 precision mediump float; in vec4 vCol; out vec4 o;
@@ -76,14 +87,35 @@ void main(){
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
   // polvere finissima come in ref_1 / ref_7: quasi tutti i granuli di ~1-2px, rari quelli piu' morbidi
   float sz = 0.55 + 0.35*r.z + 0.9*r.z*r.z*r.z*r.z;
-  sz *= mix(0.8, 1.1, smoothstep(0.2, 0.95, aE));
+  sz *= mix(0.5, 1.25, smoothstep(0.1, 0.95, aE));       // perimetro: grani piu' piccoli; centro: piu' presenti
   gl_PointSize = max(1.2, uSize * sz * uDpr);
   // porosita' organica: zone piu' fitte e piu' rade a bassa frequenza (interno "vellutato" come ref_7)
   float tone = vnoise(aCell*0.012 + vec2(t*1.5, -t)) * 0.55 + vnoise(aCell*0.045 - vec2(t, t*0.7)) * 0.45;
   float op = (0.4 + 0.9*tone) * (0.75 + 0.25*fract(r.x*17.3));
   vec3 c = mix(uBody, uGrain, step(0.92, fract(r.y*13.7))*0.5);
-  c = mix(c, uBody*1.15, smoothstep(0.6, 1., aE)*0.4);
+  c = mix(c, uBody*1.2, smoothstep(0.55, 1., aE)*0.55);
   vCol = vec4(c, clamp(aE*op*1.1, 0., 0.95));
+}`;
+
+const S_VS = `#version 300 es
+precision highp float;
+in vec3 aR;
+uniform vec2 uRes; uniform float uTime, uSize, uDpr, uDS[5]; uniform int uNS, uND; uniform vec4 uSrc[5], uDst[5];
+uniform vec3 uBody, uGrain;
+out vec4 vCol;
+vec2 inBox(vec4 b, float u, float v){ return b.xy + vec2(cos(6.2832*u), sin(6.2832*u))*sqrt(v)*b.zw; }
+void main(){
+  vCol = vec4(0.); gl_Position = vec4(2.,2.,2.,1.); gl_PointSize = 0.;
+  if(uNS == 0 || uND == 0) return;
+  int di = min(int(fract(aR.x*5.37)*float(uND)), uND-1), si = min(int(fract(aR.y*3.91)*float(uNS)), uNS-1);
+  float st = uDS[di]; if(aR.z > st) return;                       // quota di particelle in volo = quanto manca alla sagoma nuova
+  float t = fract(uTime*0.2 + aR.x*7.3 + aR.y*3.1), e = t*t*(3.-2.*t);
+  vec2 sp = inBox(uSrc[si], fract(aR.y*37.1), fract(aR.z*91.3)), dp = inBox(uDst[di], fract(aR.x*23.7), fract(aR.z*57.9));
+  vec2 d = dp - sp, perp = vec2(-d.y, d.x);
+  vec2 pos = mix(sp, dp, e) + perp*sin(3.14159*t)*0.22*(fract(aR.z*13.3)-0.5)*2.;
+  gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
+  gl_PointSize = max(1.2, uSize*(0.6 + 0.6*fract(aR.y*17.9))*uDpr);
+  vCol = vec4(mix(uBody, uGrain, step(0.9, fract(aR.x*11.1))*0.5), 0.85*sin(3.14159*t));
 }`;
 
 function prog(gl, vs, fs) {
@@ -100,7 +132,11 @@ export class Renderer {
     const gl = this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 non disponibile');
     this.canvas = canvas;
-    this.bg = prog(gl, BG_VS, BG_FS); this.pp = prog(gl, P_VS, P_FS); this.cp = prog(gl, C_VS, P_FS);
+    this.bg = prog(gl, BG_VS, BG_FS); this.pp = prog(gl, P_VS, P_FS); this.cp = prog(gl, C_VS, P_FS); this.sp = prog(gl, S_VS, P_FS);
+    this.vaoS = gl.createVertexArray(); gl.bindVertexArray(this.vaoS);   // flussi di duplicazione: 14000 particelle con casualita' statica
+    const rs = new Float32Array(14000 * 3); for (let i = 0; i < rs.length; i++) rs[i] = Math.random();
+    this.bufSt = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufSt); gl.bufferData(gl.ARRAY_BUFFER, rs, gl.STATIC_DRAW);
+    this._attr(this.sp.p, 'aR', 3, 12, 0); this.NS = 14000;
     this.vaoBg = gl.createVertexArray();
     this.covTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.covTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -158,7 +194,17 @@ export class Renderer {
     const p = this.pp.u;
     gl.uniform2f(p.uRes, W, H); gl.uniform1f(p.uTime, time); gl.uniform1f(p.uFlow, cfg.flowSpeed); gl.uniform1f(p.uDens, dens);
     gl.uniform1f(p.uSize, size); gl.uniform1f(p.uDpr, this.dpr); gl.uniform3fv(p.uGrain, pal.grain); gl.uniform3fv(p.uBody, pal.body);
+    gl.uniform1f(p.uG, ps.G); gl.uniform1i(p.uNT, ps.nT); gl.uniform4fv(p['uT[0]'] || null, ps.uT);
     gl.drawArrays(gl.POINTS, 0, ps.N);
+
+    if (ps.nS && ps.nD) {                                  // duplicazione: particelle che scorrono dalle sagome esistenti alla nuova
+      gl.useProgram(this.sp.p); gl.bindVertexArray(this.vaoS);
+      const q = this.sp.u;
+      gl.uniform2f(q.uRes, W, H); gl.uniform1f(q.uTime, time); gl.uniform1f(q.uSize, size); gl.uniform1f(q.uDpr, this.dpr);
+      gl.uniform1i(q.uNS, ps.nS); gl.uniform1i(q.uND, ps.nD); gl.uniform4fv(q['uSrc[0]'] || null, ps.uS); gl.uniform4fv(q['uDst[0]'] || null, ps.uD);
+      gl.uniform1fv(q['uDS[0]'] || null, ps.uDS); gl.uniform3fv(q.uBody, pal.body); gl.uniform3fv(q.uGrain, pal.grain);
+      gl.drawArrays(gl.POINTS, 0, this.NS);
+    }
 
     gl.useProgram(this.cp.p); gl.bindVertexArray(this.vaoC);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e);

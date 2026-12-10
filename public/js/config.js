@@ -6,18 +6,18 @@ export const CCW = GW / 4, CCH = GH / 4; // griglia grossa per il controllo di d
 export const STATE_NAMES = ['Viola (0-1)', 'Blu (2)', 'Verde (3)', 'Giallo (4)', 'Rosso (5)'];
 
 // per ogni stato: sfondo A, sfondo B, grana di sfondo, grana della sagoma
-export const DEFAULT_COLORS = [
-  ['#07041f', '#9a38c0', '#8d5af0', '#f79ee0'], // viola  (ref_2)
-  ['#c4ecf8', '#6cc3ee', '#2a4df0', '#0e1ab0'], // blu    (ref_3)
-  ['#e6f6e8', '#b6e0bd', '#5aa655', '#3b8a44'], // verde  (ref_4)
-  ['#f8ee6e', '#eb9f3c', '#e0562f', '#cf4426'], // giallo (ref_5)
-  ['#f58a4c', '#f3b85c', '#b02c16', '#2a0b08'], // rosso  (ref_6)
+export const DEFAULT_COLORS = [   // [base nera, alone scuro, grana sfondo, grana sagome]
+  ['#030108', '#4a1a78', '#8d5af0', '#f0b4ff'], // 0/1 persone: nero + aloni viola scuro
+  ['#010308', '#12408f', '#4f8cff', '#a8d4ff'], // 2: blu scuro
+  ['#010603', '#17703c', '#4fcf7a', '#bff5c8'], // 3: verde scuro
+  ['#070500', '#8f7a0e', '#e8c43a', '#fff0a0'], // 4: giallo scuro
+  ['#080101', '#a01c14', '#ff5a3c', '#ffb4a0'], // 5: rosso scuro
 ];
 
 export const DEFAULTS = {
   particles: 60000,    // particelle della grana di sfondo
   cellPx: 3,           // passo della griglia di grana delle sagome (px): 1 particella per cella
-  edgeGrad: 0.8,       // gradiente centro->bordo della point cloud (alto = bordo piu' rado)
+  edgeGrad: 1.0,       // gradiente centro->bordo della point cloud (alto = bordo piu' rado)
   floatSpeed: 1.0,     // velocita' della fluttuazione lenta dentro la cella
   bgDensity: 1.0,      // densita' grana di sfondo
   grainSize: 1.0,      // dimensione dei punti
@@ -48,7 +48,7 @@ export const DEFAULTS = {
   colors: DEFAULT_COLORS.map(c => c.slice()),
 };
 
-const KEY = 'corridoio-installazione-v1';
+const KEY = 'corridoio-installazione-v2';
 
 export function loadConfig() {
   const cfg = JSON.parse(JSON.stringify(DEFAULTS));

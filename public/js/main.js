@@ -122,8 +122,7 @@ function frame() {
   if (showGraphics) {
     ps.update(dt, now, app.tracker.slots, vc, W, H);
     if (ps.version !== cellsVersion) { cellsVersion = ps.version; renderer.setCells(ps); }   // griglia ricostruita (resize / densita')
-    let sumF = 0; for (const s of app.tracker.slots) sumF += s.f;
-    const dTarget = (0.3 + 0.7 * (1 - Math.min(1, sumF * 0.6))) * cfg.bgDensity * vc.densBoost;
+    const dTarget = cfg.bgDensity * vc.densBoost;   // la cattura (ps.G) toglie le particelle dallo sfondo, non la densita'
     dens += (dTarget - dens) * (1 - Math.exp(-dt * 2));
     stepPalette(dt);
     renderer.draw(ps, vc.synthLift ? lift(pal, vc.synthLift) : pal, vc, now % 4000, Math.min(1, dens));
