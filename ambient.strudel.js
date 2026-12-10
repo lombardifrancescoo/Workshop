@@ -30,6 +30,17 @@ stack(
     .delay(0.6).delaytime(0.375).delayfeedback(0.6)
     .room(0.8),
 
+  // Synth lead: melodia lenta e morbida con vibrato leggero
+  n("<[0 ~ 2 ~] [4 ~ 3 ~] [2 ~ 4 ~] [7 ~ 6 ~]>")
+    .scale("A4:minor")
+    .s("supersaw")
+    .detune(0.4)
+    .attack(0.3).release(1.5)
+    .lpf(sine.range(800, 3000).slow(12))
+    .gain(0.12)
+    .delay(0.4).delaytime(0.75).delayfeedback(0.5)
+    .room(0.7),
+
   // Fruscio di fondo che si muove come il vento
   s("brown")
     .gain(sine.range(0.02, 0.06).slow(8))
