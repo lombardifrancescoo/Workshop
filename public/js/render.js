@@ -30,7 +30,7 @@ void main(){
 
 const P_VS = `#version 300 es
 precision highp float;
-in vec2 aBase; in float aSeed; in vec3 aDyn;
+in vec2 aBase; in float aSeed;
 uniform vec2 uRes; uniform float uTime, uFlow, uDens, uSize, uDpr;
 uniform vec3 uGrain, uBody;
 out vec4 vCol;
@@ -45,33 +45,39 @@ void main(){
   bg = fract(bg + 1.);
   float cl = vnoise(vec2(bg.x*asp,bg.y)*2.4 + vec2(t*.7, -t*.5) + w2);
   float vis = (1.-smoothstep(uDens-0.06, uDens, aSeed)) * (0.25 + 0.75*smoothstep(0.22,0.72,cl));
-  float e = smoothstep(0., 1., aDyn.z);
   float ph = aSeed*60.;
-  vec2 wob = vec2(sin(uTime*1.3+ph), cos(uTime*1.1+ph*1.7)) * mix(1.2, 1.4, e);
-  vec2 pos = mix(bg*uRes, aDyn.xy, e) + wob;
+  vec2 pos = bg*uRes + vec2(sin(uTime*1.3+ph), cos(uTime*1.1+ph*1.7)) * 1.2;
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
-  float sz = uSize * (0.75 + 0.7*fract(aSeed*7.31)) * mix(1., 1.12, e);
-  gl_PointSize = sz*uDpr;
-  vec3 c = mix(uGrain, uBody, e);
-  c = mix(c, mix(c, uBody, 0.6), step(0.9, fract(aSeed*13.7)) * (1.-e)); // pochi punti piu' scuri nel fondo
-  vCol = vec4(c, mix(0.75*vis, 0.95, e));
+  gl_PointSize = uSize * (0.75 + 0.7*fract(aSeed*7.31)) * uDpr;
+  vec3 c = mix(uGrain, uBody, step(0.9, fract(aSeed*13.7))*0.6);   // pochi punti piu' scuri nel fondo
+  vCol = vec4(c, 0.75*vis);
 }`;
 const P_FS = `#version 300 es
 precision mediump float; in vec4 vCol; out vec4 o;
 void main(){ float d=length(gl_PointCoord-.5)*2.; float a=smoothstep(1.,.55,d)*vCol.a; if(a<.01) discard; o=vec4(vCol.rgb,a); }`;
 
-const T_VS = `#version 300 es
+const C_VS = `#version 300 es
 precision highp float;
-in vec2 aPos; in vec2 aVel; in vec2 aT;
-uniform vec2 uRes; uniform float uTime, uSize, uDpr; uniform vec3 uBody;
+in vec2 aCell; in float aE;
+uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr;
+uniform vec3 uBody, uGrain;
 out vec4 vCol;
+${NOISE}
 void main(){
-  float age = uTime - aT.x; float k = aT.y>0. ? age/aT.y : 2.;
-  if(k<0. || k>=1.){ gl_Position=vec4(2.,2.,2.,1.); gl_PointSize=0.; vCol=vec4(0); return; }
-  vec2 pos = aPos + aVel*age*(1.-0.4*k);
+  if(aE < 0.01){ gl_Position = vec4(2.,2.,2.,1.); gl_PointSize = 0.; vCol = vec4(0); return; }
+  float id = float(gl_VertexID);
+  vec2 sd = vec2(hash(vec2(id, 1.7)), hash(vec2(id, 9.3)));
+  float t = uTime*0.10*uFloat;                                    // fluttuazione molto lenta
+  // campo smooth a bassa frequenza (coerente tra celle vicine) + piccola parte individuale
+  vec2 n = vec2(vnoise(aCell*0.008 + vec2(t, 3.1)), vnoise(aCell*0.008 + vec2(7.7, -t))) - 0.5;
+  vec2 m = vec2(vnoise(sd*60. + vec2(t*1.3, 0.)), vnoise(sd*60. + vec2(0., t*1.3) + 11.)) - 0.5;
+  vec2 off = (sd - 0.5)*0.9 + n*0.7 + m*0.5;                      // in unita' di cella: posizione irregolare + deriva lenta
+  float l = length(off)/0.75; off /= sqrt(1. + l*l);              // limite morbido: mai oltre 0.75 cella dal centro
+  vec2 pos = aCell + off*uCellSz;
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
-  gl_PointSize = uSize*uDpr*(1.-0.35*k);
-  vCol = vec4(uBody, 0.85*pow(1.-k,1.3));
+  gl_PointSize = uSize * (0.8 + 0.4*sd.x) * uDpr;
+  vec3 c = mix(uBody, uGrain, step(0.88, sd.y)*0.5);
+  vCol = vec4(c, aE*0.95);
 }`;
 
 function prog(gl, vs, fs) {
@@ -88,30 +94,35 @@ export class Renderer {
     const gl = this.gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 non disponibile');
     this.canvas = canvas;
-    this.bg = prog(gl, BG_VS, BG_FS); this.pp = prog(gl, P_VS, P_FS); this.tp = prog(gl, T_VS, P_FS);
+    this.bg = prog(gl, BG_VS, BG_FS); this.pp = prog(gl, P_VS, P_FS); this.cp = prog(gl, C_VS, P_FS);
     this.vaoBg = gl.createVertexArray();
     this.covTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.covTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, CW, CH, 0, gl.RED, gl.UNSIGNED_BYTE, null);
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    this.trailBuf = gl.createBuffer(); this.vaoT = gl.createVertexArray();
-    gl.bindVertexArray(this.vaoT); gl.bindBuffer(gl.ARRAY_BUFFER, this.trailBuf);
-    this._attr(this.tp.p, 'aPos', 2, 24, 0); this._attr(this.tp.p, 'aVel', 2, 24, 8); this._attr(this.tp.p, 'aT', 2, 24, 16);
+    this.vaoC = gl.createVertexArray(); this.bufCell = null; this.bufE = null;
     this.vaoP = null;
   }
   _attr(p, name, size, stride, off) { const gl = this.gl, l = gl.getAttribLocation(p, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, size, gl.FLOAT, false, stride, off); }
 
-  setParticles(ps) {   // (ri)crea i buffer quando cambia il numero di particelle
+  setParticles(ps) {   // grana di sfondo: (ri)crea i buffer statici
     const gl = this.gl;
-    if (this.vaoP) { gl.deleteVertexArray(this.vaoP); gl.deleteBuffer(this.bufS); gl.deleteBuffer(this.bufD); }
+    if (this.vaoP) { gl.deleteVertexArray(this.vaoP); gl.deleteBuffer(this.bufS); }
     this.vaoP = gl.createVertexArray(); gl.bindVertexArray(this.vaoP);
     const N = ps.N, st = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) { st[3 * i] = ps.base[2 * i]; st[3 * i + 1] = ps.base[2 * i + 1]; st[3 * i + 2] = ps.seed[i]; }
     this.bufS = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufS); gl.bufferData(gl.ARRAY_BUFFER, st, gl.STATIC_DRAW);
     this._attr(this.pp.p, 'aBase', 2, 12, 0); this._attr(this.pp.p, 'aSeed', 1, 12, 8);
-    this.bufD = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufD); gl.bufferData(gl.ARRAY_BUFFER, ps.dyn.byteLength, gl.DYNAMIC_DRAW);
-    this._attr(this.pp.p, 'aDyn', 3, 12, 0);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.trailBuf); gl.bufferData(gl.ARRAY_BUFFER, ps.trail.byteLength, gl.DYNAMIC_DRAW);
+  }
+
+  setCells(ps) {       // griglia di celle delle sagome: centri statici + visibilita' dinamica
+    const gl = this.gl;
+    if (this.bufCell) { gl.deleteBuffer(this.bufCell); gl.deleteBuffer(this.bufE); }
+    gl.bindVertexArray(this.vaoC);
+    this.bufCell = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufCell); gl.bufferData(gl.ARRAY_BUFFER, ps.centers, gl.STATIC_DRAW);
+    this._attr(this.cp.p, 'aCell', 2, 8, 0);
+    this.bufE = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferData(gl.ARRAY_BUFFER, ps.e.byteLength, gl.DYNAMIC_DRAW);
+    this._attr(this.cp.p, 'aE', 1, 4, 0);
   }
 
   resize() {
@@ -130,19 +141,20 @@ export class Renderer {
     gl.uniform3fv(u.uA, pal.a); gl.uniform3fv(u.uB, pal.b); gl.uniform3fv(u.uBody, pal.body); gl.uniform1i(u.uCov, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);   // alpha normale: niente sovraesposizione
     const size = 2.4 * cfg.grainSize * (H / 1080) + 0.4;
     gl.useProgram(this.pp.p); gl.bindVertexArray(this.vaoP);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufD); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.dyn);
     const p = this.pp.u;
     gl.uniform2f(p.uRes, W, H); gl.uniform1f(p.uTime, time); gl.uniform1f(p.uFlow, cfg.flowSpeed); gl.uniform1f(p.uDens, dens);
     gl.uniform1f(p.uSize, size); gl.uniform1f(p.uDpr, this.dpr); gl.uniform3fv(p.uGrain, pal.grain); gl.uniform3fv(p.uBody, pal.body);
     gl.drawArrays(gl.POINTS, 0, ps.N);
 
-    gl.useProgram(this.tp.p); gl.bindVertexArray(this.vaoT);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.trailBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.trail);
-    const t = this.tp.u;
-    gl.uniform2f(t.uRes, W, H); gl.uniform1f(t.uTime, time); gl.uniform1f(t.uSize, size * 1.1); gl.uniform1f(t.uDpr, this.dpr); gl.uniform3fv(t.uBody, pal.body);
-    gl.drawArrays(gl.POINTS, 0, ps.trail.length / 6);
+    gl.useProgram(this.cp.p); gl.bindVertexArray(this.vaoC);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e);
+    const c = this.cp.u, cell = ps.cellW;
+    gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
+    gl.uniform1f(c.uSize, Math.max(2, cell * 0.8 * cfg.grainSize)); gl.uniform1f(c.uDpr, this.dpr);
+    gl.uniform3fv(c.uBody, pal.body); gl.uniform3fv(c.uGrain, pal.grain);
+    gl.drawArrays(gl.POINTS, 0, ps.nc);
   }
 }

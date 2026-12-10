@@ -41,22 +41,48 @@ function stepPalette(dt) {
 //   Chitarra → scie più lunghe e mobili quando le sagome si muovono
 //   Synth    → schiarisce grana e sfondo (luce sull'arpeggio finale)
 // Non si tocca flowSpeed: è usata come fattore di fase nei shader e farebbe saltare l'animazione.
+const vc = Object.create(app.cfg);   // config "modulata" riusata ogni frame: eredita da cfg, le proprieta' proprie la sovrascrivono
+const palLift = { a: [0, 0, 0], b: [0, 0, 0], grain: [0, 0, 0], body: [0, 0, 0] };
 function modulate(cfg, au) {
   const k = cfg.audioReact ?? 1, L = au && au.started ? au.levels : null;
-  if (!L || k <= 0) return { ...cfg, densBoost: 1, synthLift: 0 };
-  return {
-    ...cfg,
-    haze: Math.min(1, cfg.haze * (1 + 0.9 * k * L.bass)),
-    densBoost: 1 + 0.3 * k * L.keys,
-    grainSize: cfg.grainSize * (1 + 0.35 * k * L.drums),
-    trailSpeed: cfg.trailSpeed * (1 + 1.2 * k * L.guitar),
-    trailLife: cfg.trailLife * (1 + 0.5 * k * L.guitar),
-    synthLift: Math.min(0.6, 0.3 * k * L.synth),
-  };
+  if (!L || k <= 0) { vc.haze = cfg.haze; vc.grainSize = cfg.grainSize; vc.floatSpeed = cfg.floatSpeed; vc.trailLife = cfg.trailLife; vc.densBoost = 1; vc.synthLift = 0; return vc; }
+  vc.haze = Math.min(1, cfg.haze * (1 + 0.9 * k * L.bass));
+  vc.densBoost = 1 + 0.3 * k * L.keys;
+  vc.grainSize = cfg.grainSize * (1 + 0.35 * k * L.drums);
+  vc.floatSpeed = cfg.floatSpeed * (1 + 1.2 * k * L.guitar);
+  vc.trailLife = cfg.trailLife * (1 + 0.5 * k * L.guitar);
+  vc.synthLift = Math.min(0.6, 0.3 * k * L.synth);
+  return vc;
 }
-const toWhite = (c, a) => c.map(v => v + (1 - v) * a);
-function lift(p, a) { return { a: p.a, b: toWhite(p.b, a * 0.4), grain: toWhite(p.grain, a), body: p.body }; }
+function lift(p, a) {
+  for (let j = 0; j < 3; j++) { palLift.a[j] = p.a[j]; palLift.b[j] = p.b[j] + (1 - p.b[j]) * a * 0.4; palLift.grain[j] = p.grain[j] + (1 - p.grain[j]) * a; palLift.body[j] = p.body[j]; }
+  return palLift;
+}
 
+// Bus dati condiviso grafica <-> audio (window.app.bus): UNICA sorgente per conteggio, eventi e movimento.
+// Lo scrive solo questo loop, a partire dal tracker; l'audio (src/main.js) lo legge senza ricalcolare nulla.
+const bus = app.bus = { count: 0, motion: 0, entered: 0, exited: 0, t: 0 };
+const wasActive = new Uint8Array(MAXP);
+const SEEN_S = 0.25;   // una sagoma conta se il detector l'ha vista negli ultimi 0.25 s
+function publishBus(now, dt, W, H) {
+  let n = 0, mv = 0;
+  const S = app.tracker.slots;
+  for (let i = 0; i < MAXP; i++) {
+    const s = S[i], on = s.state === 'active' && (s.held || now - s.lastSeen <= SEEN_S);   // 'held': nascosta/persa dal detector ma ancora presente
+    if (on) {
+      n++;
+      const spd = Math.hypot(s.vx * W / H, s.vy);                     // altezze-schermo / s
+      const m = Math.min(1, Math.max(0, (spd - 0.04) / 0.5)); if (m > mv) mv = m;
+    }
+    if (on && !wasActive[i]) bus.entered++; else if (!on && wasActive[i]) bus.exited++;   // eventi (contatori monotoni)
+    wasActive[i] = on ? 1 : 0;
+  }
+  bus.count = Math.min(n, MAXP);
+  bus.motion += (mv - bus.motion) * (1 - Math.exp(-dt / (mv > bus.motion ? 0.08 : 0.4)));   // intensita' del movimento 0..1
+  bus.t = now;
+}
+
+let cellsVersion = -1;
 const countEl = document.getElementById('count'); let shown = -1;
 let dens = 1, last = performance.now() / 1000, lastDet = 0, lastVT = -1, fpsAcc = 0, fpsN = 0, fps = 0, realDets = [];
 app.count = 0;
@@ -67,21 +93,23 @@ function frame() {
   // 1) inferenza asincrona (worker) disaccoppiata dal rendering: qui si prende solo l'ultimo risultato
   if (app.camOk) client.pump(video, W, H, true);
   const r = client.take();
-  if (r) { realDets = r.dets; app.real = r.dets.length; app.detNew = true; ps.setFlow(r.flow, now); }
+  if (r) { realDets = r.dets; app.real = r.dets.length; app.detNew = true; }
   if (client.err) showErr('errore rilevamento: ' + client.err);
   // il tracker riceve le detections solo quando sono nuove
   const dets = app.detNew ? realDets : []; app.detNew = false;
   app.tracker.update(dets, now, dt, cfg);
   app.count = Math.min(MAXP, app.tracker.count);
+  publishBus(now, dt, W, H);
   const shownCount = app.audio ? app.audio.count : app.count;   // il numero mostrato = strumenti attivi
   if (shownCount !== shown) { shown = shownCount; countEl.textContent = shown; }
 
   // 2) musica → grafica: ogni strumento modula un parametro, in proporzione al suo livello reale
   //    (0 quando è spento o sfumato, quindi la modulazione entra ed esce insieme allo strumento)
-  const vc = modulate(cfg, app.audio);
+  modulate(cfg, app.audio);
 
   // 3) particelle + colori
   ps.update(dt, now, app.tracker.slots, vc, W, H);
+  if (ps.version !== cellsVersion) { cellsVersion = ps.version; renderer.setCells(ps); }   // griglia ricostruita (resize / densita')
   let sumF = 0; for (const s of app.tracker.slots) sumF += s.f;
   const dTarget = (0.3 + 0.7 * (1 - Math.min(1, sumF * 0.6))) * cfg.bgDensity * vc.densBoost;
   dens += (dTarget - dens) * (1 - Math.exp(-dt * 2));

@@ -42,7 +42,7 @@ function fadeTo(k, level) {
   const dur = (level > g.value ? FADE_IN_MS : FADE_OUT_MS) / 1000;
   g.cancelScheduledValues(now);
   g.setValueAtTime(g.value, now);
-  g.linearRampToValueAtTime(level, now + dur);
+  g.setTargetAtTime(level, now, dur / 4);   // rampa esponenziale morbida: parte subito, nessun click, ~98% a fine durata
 }
 
 // Analizzatori dopo il gain di ogni orbit: misurano quello che si sente davvero (fade compreso)
@@ -104,12 +104,9 @@ function updateCount(raw) {
 // Persone per l'audio: sagome attive viste di recente, oppure "tenute" dal tracker perché nascoste da un'altra
 // persona o perse dal detector in mezzo al frame (s.held: non possono essere uscite). Quelle in uscita (che la grafica accompagna
 // fino al bordo) non contano più: lo strumento si spegne subito, la sagoma finisce la sua animazione.
-function rawCount(app) {
-  const t = performance.now() / 1000;
-  let n = 0;
-  for (const s of app.tracker.slots) if (s.state === 'active' && (s.held || t - s.lastSeen <= SEEN_S)) n++;
-  return Math.min(n, MAX_PEOPLE);
-}
+// Il conteggio arriva dal bus condiviso (app.bus, scritto dal loop grafico): stessa sorgente della grafica.
+// Il bus espone anche gli eventi (bus.entered / bus.exited) e l'intensita' del movimento (bus.motion, 0..1).
+function rawCount(app) { return app.bus ? Math.min(app.bus.count, MAX_PEOPLE) : 0; }
 
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;          // non interferire con il pannello colori (tasto H)
