@@ -1,6 +1,7 @@
 // Configurazione, palette e persistenza (localStorage)
 export const MAXP = 5;          // persone tracciate contemporaneamente
-export const GW = 256, GH = 144; // griglia delle maschere (spazio schermo)
+export const GW = 320, GH = 180; // griglia delle maschere (spazio schermo): analisi ridotta, mai a piena risoluzione webcam
+export const CCW = GW / 4, CCH = GH / 4; // griglia grossa per il controllo di densita' // griglia delle maschere (spazio schermo)
 
 export const STATE_NAMES = ['Viola (0-1)', 'Blu (2)', 'Verde (3)', 'Giallo (4)', 'Rosso (5)'];
 
@@ -14,8 +15,9 @@ export const DEFAULT_COLORS = [
 ];
 
 export const DEFAULTS = {
-  particles: 120000,   // particelle totali
-  bodyShare: 1.0,      // quota di particelle (per slot) usata dalle sagome
+  particles: 60000,    // particelle della grana di sfondo
+  cellPx: 6,           // passo della griglia di grana delle sagome (px): 1 particella per cella
+  floatSpeed: 1.0,     // velocita' della fluttuazione lenta dentro la cella
   bgDensity: 1.0,      // densita' grana di sfondo
   grainSize: 1.0,      // dimensione dei punti
   flowSpeed: 1.0,      // velocita' del fluire dello sfondo
@@ -23,7 +25,6 @@ export const DEFAULTS = {
   sizeStart: 0.30,     // altezza bbox (0-1) a cui inizia la formazione
   sizeFull: 0.70,      // altezza bbox a cui la sagoma e' completa
   trailLife: 3.0,      // persistenza scia (s)
-  trailSpeed: 0.6,     // velocita'/quantita' scia
   colorTime: 1.2,      // durata transizione colore (s)
   grace: 0.5,          // secondi di tolleranza prima di considerare uscita
   audioReact: 1.0,     // quanto la musica modula la grafica (0 = per niente)

@@ -8,8 +8,8 @@ export class DetectClient {
     try { await this._initWorker(); this.mode = 'worker'; }
     catch (e) {
       console.warn('Worker non disponibile, inferenza sul main thread:', e);
-      const { PoseDetector } = await import('./detector.js'), { FlowEstimator } = await import('./flow.js');
-      this.det = new PoseDetector(); await this.det.init(); this.fl = new FlowEstimator(); this.mode = 'main';
+      const { PoseDetector } = await import('./detector.js');
+      this.det = new PoseDetector(); await this.det.init(); this.mode = 'main';
     }
     this.ready = true;
   }
@@ -37,7 +37,7 @@ export class DetectClient {
     createImageBitmap(video, { resizeWidth: rw, resizeHeight: rh, resizeQuality: 'low' }).then(bmp => {
       const msg = { type: 'frame', bitmap: bmp, ts: performance.now(), W, H, mirror };
       if (this.worker) this.worker.postMessage(msg, [bmp]);
-      else setTimeout(() => { try { this._onMsg(processFrame(this.det, this.fl, msg)); } catch (e) { bmp.close(); this._onMsg({ type: 'frameError', message: e.message }); } }, 0);
+      else setTimeout(() => { try { this._onMsg(processFrame(this.det, msg)); } catch (e) { bmp.close(); this._onMsg({ type: 'frameError', message: e.message }); } }, 0);
     }).catch(e => { this.busy = false; this.err = e.message; });
   }
 
