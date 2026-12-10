@@ -42,7 +42,7 @@ export class Particles {
     }
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.3) / 0.65, nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
-      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.25 + 0.75 * nuc);   // 0..255
+      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.55 + 0.45 * nuc);   // 0..255: corpo quasi pieno, interno appena piu' poroso
     }
     sl.dirty = false;
   }
@@ -102,7 +102,7 @@ export class Particles {
           let k = (f - rank[c] * 0.5) * 2; k = k < 0 ? 0 : k > 1 ? 1 : k;
           // attivazione probabilistica: la cella si accende solo se coreDensity supera la sua soglia fissa
           const on = (m - thr[c]) * 12 + 0.5; if (on <= 0) continue;
-          const v = (on > 1 ? 1 : on) * (0.5 + 0.5 * m) * k; if (v > tgt[c]) tgt[c] = v;     // unione delle persone: nessun taglio, nessuna sovraesposizione
+          const v = (on > 1 ? 1 : on) * (0.7 + 0.3 * m) * k; if (v > tgt[c]) tgt[c] = v;     // unione delle persone: nessun taglio, nessuna sovraesposizione
         }
       }
     }

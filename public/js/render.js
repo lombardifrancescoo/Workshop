@@ -74,16 +74,16 @@ void main(){
   float l = length(off)/0.75; off /= sqrt(1. + l*l*l*l);          // morbido, mai oltre 0.75 cella dal centro
   vec2 pos = aCell + off*uCellSz;
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
-  // dimensioni organiche: molto pulviscolo fine + qualche granulo piu' morbido (come lo sfondo)
-  float sz = 0.25 + 0.85*r.z*r.z*r.z + 0.3*r.z;
-  sz *= mix(0.6, 1.15, smoothstep(0.2, 0.95, aE));                // nucleo: punti piu' presenti; perimetro: piu' minuti
-  gl_PointSize = max(1.5, uSize * sz * uDpr);
-  // opacita' modulata da rumore lento: texture vellutata, non piatta
-  float tone = vnoise(aCell*0.02 + vec2(t*1.5, -t)) * 0.6 + vnoise(aCell*0.07 - vec2(t, t*0.7)) * 0.4;
-  float op = (0.45 + 0.75*tone) * (0.7 + 0.3*fract(r.x*17.3));
-  vec3 c = mix(uBody, uGrain, step(0.9, fract(r.y*13.7))*0.6);
-  c = mix(c, uBody*1.12, smoothstep(0.6, 1., aE)*0.5);           // centro leggermente piu' luminoso
-  vCol = vec4(c, clamp(aE*(0.55+0.6*aE)*op*1.15, 0., 0.97));
+  // polvere finissima come in ref_1 / ref_7: quasi tutti i granuli di ~1-2px, rari quelli piu' morbidi
+  float sz = 0.55 + 0.35*r.z + 0.9*r.z*r.z*r.z*r.z;
+  sz *= mix(0.8, 1.1, smoothstep(0.2, 0.95, aE));
+  gl_PointSize = max(1.2, uSize * sz * uDpr);
+  // porosita' organica: zone piu' fitte e piu' rade a bassa frequenza (interno "vellutato" come ref_7)
+  float tone = vnoise(aCell*0.012 + vec2(t*1.5, -t)) * 0.55 + vnoise(aCell*0.045 - vec2(t, t*0.7)) * 0.45;
+  float op = (0.4 + 0.9*tone) * (0.75 + 0.25*fract(r.x*17.3));
+  vec3 c = mix(uBody, uGrain, step(0.92, fract(r.y*13.7))*0.5);
+  c = mix(c, uBody*1.15, smoothstep(0.6, 1., aE)*0.4);
+  vCol = vec4(c, clamp(aE*op*1.1, 0., 0.95));
 }`;
 
 function prog(gl, vs, fs) {
@@ -164,7 +164,7 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e);
     const c = this.cp.u, cell = ps.cellW;
     gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
-    gl.uniform1f(c.uSize, Math.max(1.5, cell * 1.0 * cfg.grainSize)); gl.uniform1f(c.uDpr, this.dpr);
+    gl.uniform1f(c.uSize, Math.max(1.2, (0.55 + 1.5 * cfg.grainSize * (H / 1080)))); gl.uniform1f(c.uDpr, this.dpr);
     gl.uniform3fv(c.uBody, pal.body); gl.uniform3fv(c.uGrain, pal.grain);
     gl.drawArrays(gl.POINTS, 0, ps.nc);
   }

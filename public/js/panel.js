@@ -7,7 +7,7 @@ const SLIDERS = [
   ['Sagoma completa (altezza)', 'sizeFull', 0.1, 1, 0.01],
   ['Particelle', null],
   ['Grana di sfondo (particelle)', 'particles', 10000, 200000, 5000, 'realloc'],
-  ['Densità point cloud (passo px, meno = più fitta)', 'cellPx', 3, 10, 0.5],
+  ['Densità point cloud (passo px, meno = più fitta)', 'cellPx', 2, 8, 0.5],
   ['Gradiente bordo (point cloud)', 'edgeGrad', 0.4, 3, 0.05],
   ['Velocità fluttuazione sagome', 'floatSpeed', 0.1, 3, 0.05],
   ['Densità grana sfondo', 'bgDensity', 0.1, 1, 0.05],

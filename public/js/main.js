@@ -28,7 +28,7 @@ const hexes = () => app.cfg.colors.map(c => c.map(hexToRgb));
 const pal = { a: [0, 0, 0], b: [0, 0, 0], grain: [0, 0, 0], body: [0, 0, 0] }; let palInit = false;
 function stepPalette(dt) {
   // il colore segue gli strumenti attivi (conteggio con debounce del modulo audio), se presente
-  const st = stateForCount(Math.min(MAXP, app.audio ? app.audio.count : app.count)), t = hexes()[st];
+  const st = stateForCount(Math.min(MAXP, app.audio?.started ? app.audio.count : bus.stable)), t = hexes()[st];
   const a = palInit ? 1 - Math.exp(-dt / Math.max(0.05, app.cfg.colorTime / 3)) : 1; palInit = true;
   ['a', 'b', 'grain', 'body'].forEach((k, i) => { for (let j = 0; j < 3; j++) pal[k][j] += (t[i][j] - pal[k][j]) * a; });
   app.state = st;
@@ -61,7 +61,8 @@ function lift(p, a) {
 
 // Bus dati condiviso grafica <-> audio (window.app.bus): UNICA sorgente per conteggio, eventi e movimento.
 // Lo scrive solo questo loop, a partire dal tracker; l'audio (src/main.js) lo legge senza ricalcolare nulla.
-const bus = app.bus = { count: 0, motion: 0, entered: 0, exited: 0, t: 0 };
+const bus = app.bus = { count: 0, stable: 0, motion: 0, entered: 0, exited: 0, t: 0 };
+let pendN = 0, pendSince = 0;   // isteresi del conteggio stabile: +1 dopo 250 ms, -1 dopo 300 ms
 const wasActive = new Uint8Array(MAXP);
 const SEEN_S = 0.25;   // una sagoma conta se il detector l'ha vista negli ultimi 0.25 s
 function publishBus(now, dt, W, H) {
@@ -77,7 +78,11 @@ function publishBus(now, dt, W, H) {
     if (on && !wasActive[i]) bus.entered++; else if (!on && wasActive[i]) bus.exited++;   // eventi (contatori monotoni)
     wasActive[i] = on ? 1 : 0;
   }
+  // persone fuse in un'unica sagoma: le teste contate (tracker.crowd) possono superare le sagome tracciate
+  if (n > 0 && app.tracker.crowd > n) n = app.tracker.crowd;
   bus.count = Math.min(n, MAXP);
+  if (bus.count !== pendN) { pendN = bus.count; pendSince = now; }
+  if (pendN !== bus.stable && now - pendSince >= (pendN > bus.stable ? 0.25 : 0.3)) bus.stable = pendN;   // numero ufficiale (UI + colori)
   bus.motion += (mv - bus.motion) * (1 - Math.exp(-dt / (mv > bus.motion ? 0.08 : 0.4)));   // intensita' del movimento 0..1
   bus.t = now;
 }
@@ -100,7 +105,8 @@ function frame() {
   app.tracker.update(dets, now, dt, cfg);
   app.count = Math.min(MAXP, app.tracker.count);
   publishBus(now, dt, W, H);
-  const shownCount = app.audio ? app.audio.count : app.count;   // il numero mostrato = strumenti attivi
+  const shownCount = app.audio?.started ? app.audio.count : bus.stable;   // con l'audio attivo = strumenti accesi; altrimenti conteggio stabile del tracker
+  app.personCount = shownCount;
   if (shownCount !== shown) { shown = shownCount; countEl.textContent = shown; }
 
   // 2) musica → grafica: ogni strumento modula un parametro, in proporzione al suo livello reale
@@ -117,7 +123,7 @@ function frame() {
   renderer.draw(ps, vc.synthLift ? lift(pal, vc.synthLift) : pal, vc, now % 4000, Math.min(1, dens));
 
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
-  if (panelOpen) statEl().textContent = `${fps.toFixed(0)} fps · reali ${app.real} · persone ${app.count} → ${STATE_NAMES[app.state]} · ${app.status} · video ${video.videoWidth}x${video.videoHeight} rs${video.readyState} · ${client.mode}/${client.delegate || client.det?.delegate || '-'} · inferenza ${client.stat.total ?? 0}ms (${client.stat.ips ?? 0}/s) · box ${client.stat.boxes ?? 0} · audio ${app.audio?.started ? 'on' : 'off'} [${app.audio ? Object.values(app.audio.levels).map(v => v.toFixed(2)).join(' ') : '-'}]`;
+  if (panelOpen) statEl().textContent = `${fps.toFixed(0)} fps · reali ${app.real} · Persone rilevate: ${shownCount} (tracker ${bus.count}) | Stato colore: ${STATE_NAMES[app.state]} | Livelli audio attivi: ${app.audio ? Object.values(app.audio.levels).filter(v => v > 0.05).length : 0} · ${app.status} · video ${video.videoWidth}x${video.videoHeight} rs${video.readyState} · ${client.mode}/${client.delegate || client.det?.delegate || '-'} · inferenza ${client.stat.total ?? 0}ms (${client.stat.ips ?? 0}/s) · box ${client.stat.boxes ?? 0} · audio ${app.audio?.started ? 'on' : 'off'} [${app.audio ? Object.values(app.audio.levels).map(v => v.toFixed(2)).join(' ') : '-'}]`;
   requestAnimationFrame(frame);
 }
 
