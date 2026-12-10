@@ -4,7 +4,7 @@ export function processFrame(det, m) {
   const bmp = m.bitmap, vw = bmp.width, vh = bmp.height, t0 = performance.now();
   const dets = det.detect(bmp, vw, vh, m.ts, m.W, m.H, m.mirror).slice();
   bmp.close();
-  return { type: 'result', dets, diag: { ...det.diag, total: Math.round(performance.now() - t0) } };
+  return { type: 'result', dets, poses: det.takePoses(), diag: { ...det.diag, total: Math.round(performance.now() - t0) } };
 }
 export function transferables(r) {
   const t = []; for (const d of r.dets) t.push(d.idx.buffer, d.val.buffer); return t;

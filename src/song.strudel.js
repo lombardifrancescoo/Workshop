@@ -8,6 +8,8 @@
 // Fuori dall'installazione (es. strudel.cc) non c'è nessun controllo e suonano tutti.
 setcpm(124/4)
 
+// sus(base, max): parametro letto a ogni nota da globalThis.__fx.keysSustain (0..1, scritto da main.js); fuori dall'installazione vale base
+const sus = (a, b) => signal(() => a + (b - a) * (globalThis.__fx?.keysSustain ?? 0))
 
 const prog = "<A^9 E^7 F#m9 C#m7>"
 
@@ -42,6 +44,7 @@ const tastiera = chord(prog)
   .s("gm_epiano1")
   .gain(.55)
   .room(.3)
+  .legato(sus(1, 3)).release(sus(.1, 1.5))   // mano sinistra alzata: gli stab si allungano e si sovrappongono (sustain)
   .orbit(2)
 
 // ── 3) BATTERIA ────────────────────────────

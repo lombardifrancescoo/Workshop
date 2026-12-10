@@ -30,6 +30,6 @@ si scaricano al primo avvio e poi restano nella cache del browser.
 ## Tasti
 - `H` pannello di calibrazione (grafica + reattività alla musica) · `F` / doppio click fullscreen
 - `I` mostra/nasconde gli strumenti attivi in basso
-- `0`–`5` simulano il numero di persone (test senza webcam), `Esc` torna alla webcam
+- `0`–`5` simulano il numero di persone (test senza webcam), `Esc` torna alla webcam; `R` / `L` alzano la mano destra / sinistra (test effetti)
 
 Le impostazioni della grafica sono salvate nel localStorage del browser.

@@ -31,3 +31,6 @@ button{background:#333;color:#eee;border:0;border-radius:5px;padding:3px 9px;cur
 #hud .chip.on{border-color:#fff;background:rgba(255,255,255,.85);color:#000;text-shadow:none}
 #hud .chip.held{border-style:dashed;background:rgba(255,255,255,.35);color:#000;animation:held 1.2s ease-in-out infinite}
 @keyframes held{50%{opacity:.45}}
+/* mani alzate (effetto 1 = destra, effetto 2 = sinistra) mostrate sul chip dello strumento */
+#hud .chip[data-l="1"]::before{content:"L · "}
+#hud .chip[data-r="1"]::after{content:" · R"}

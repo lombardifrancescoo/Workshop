@@ -18,7 +18,7 @@ function add(a, c, p) {
 
 export class PoseDetector {
   constructor() {
-    this.od = null; this.seg = null; this.sig = '';
+    this.od = null; this.seg = null; this.pl = null; this.pn = 0; this.poses = null; this.sig = '';
     this.tl = new Int32Array(N); this.tr = new Int32Array(N); this.bl = new Int32Array(N); this.br = new Int32Array(N);
     this.fx = new Float32Array(N); this.fy = new Float32Array(N); this.lu = new Float32Array(N); this.lv = new Float32Array(N);
     this.union = new Uint8Array(N); this.label = new Int8Array(N); this.seen = new Uint8Array(N);
@@ -29,7 +29,7 @@ export class PoseDetector {
   }
 
   async init() {
-    const { ObjectDetector, ImageSegmenter, FilesetResolver } = await import('../vendor/mediapipe/vision_bundle.mjs');
+    const { ObjectDetector, ImageSegmenter, PoseLandmarker, FilesetResolver } = await import('../vendor/mediapipe/vision_bundle.mjs');
     const fileset = await FilesetResolver.forVisionTasks(url('../vendor/mediapipe/wasm'));
     const mk = async delegate => {
       this.od = await ObjectDetector.createFromOptions(fileset, {
@@ -40,6 +40,14 @@ export class PoseDetector {
         baseOptions: { modelAssetPath: url('../vendor/models/selfie_segmenter.tflite'), delegate },
         runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false,
       });
+      // scheletri (solo per le mani alzate): opzionale, se il modello non carica il resto funziona lo stesso
+      try {
+        this.pl = await PoseLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: url('../models/pose_landmarker_lite.task'), delegate },
+          runningMode: 'VIDEO', numPoses: MAXP,
+          minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4,
+        });
+      } catch (e) { this.pl = null; console.warn('PoseLandmarker non disponibile: niente mani alzate', e); }
     };
     try { await mk('GPU'); this.delegate = 'GPU'; } catch (e) { console.warn('GPU delegate non disponibile, uso CPU', e); await mk('CPU'); this.delegate = 'CPU'; }
   }
@@ -79,11 +87,26 @@ export class PoseDetector {
       got = true; nLeft = this._process(m.getAsFloat32Array(), m.width, m.height, vw, vh, W, H, mirror);
       r.confidenceMasks.forEach(x => x.close());
     });
+    if (this.pl && (this.pn++ % 3) === 0) this.poses = this._poses(src, vw, vh, tsMs, W, H, mirror);   // le mani cambiano piano: ogni 3 frame
     if (!got) return out;
     let cells = nLeft; for (const d of out) cells += d.n;
     this.diag = { boxes: this.boxes.length, maskCells: cells, inst: out.length, ms: Math.round(performance.now() - t0), delegate: this.delegate };
     return out;
   }
+
+  // Scheletri → per ogni persona: centro delle spalle in spazio schermo (come i box del tracker) e di quanto il
+  // polso sta sopra la spalla (frazione dell'altezza immagine; positivo = mano alzata; -9 = non visibile).
+  // Nei landmark MediaPipe 'left'/'right' sono quelli della persona (15/16 polsi, 11/12 spalle), a prescindere dallo specchio.
+  _poses(src, vw, vh, tsMs, W, H, mirror) {
+    const r = this.pl.detectForVideo(src, tsMs);
+    const s = Math.max(W / vw, H / vh), kx = vw * s / W, ky = vh * s / H;
+    const mx = x => ((mirror ? 1 - x : x) - 0.5) * kx + 0.5, my = y => (y - 0.5) * ky + 0.5;
+    return (r.landmarks || []).map(lm => {
+      const up = (w, sh) => ((lm[w].visibility ?? 1) > 0.4 && (lm[sh].visibility ?? 1) > 0.4) ? lm[sh].y - lm[w].y : -9;
+      return { cx: mx((lm[11].x + lm[12].x) / 2), cy: my((lm[11].y + lm[12].y) / 2), dl: up(15, 11), dr: up(16, 12) };
+    });
+  }
+  takePoses() { const p = this.poses; this.poses = null; return p; }
 
   _process(mask, mw, mh, vw, vh, W, H, mirror) {
     this._buildLookup(mw, mh, vw, vh, W, H, mirror);

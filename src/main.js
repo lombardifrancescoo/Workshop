@@ -7,13 +7,15 @@
 import { initStrudel, evaluate, samples, getAudioContext, getSuperdoughAudioController, initAudio } from '@strudel/web/web.mjs'; // sorgente non pre-impacchettato: condivide una sola istanza di core/superdough con soundfonts
 import { registerSoundfonts } from '@strudel/soundfonts';
 import song from './song.strudel.js?raw';
+import { FX_MAP } from './effects.js';
 
 // La grafica (public/js/main.js) è caricata da index.html con un suo <script> e pubblica window.app:
 // sta in public/ perché il worker classico e i modelli MediaPipe vanno serviti così come sono, senza bundling.
 
 // ─────────────── Configurazione ───────────────
 const ORDER = ['bass', 'keys', 'drums', 'guitar', 'synth']; // 1 persona → 1° strumento, ecc.
-const UP_MS = 600;       // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
+const MAX_PEOPLE = ORDER.length; // al massimo 5 persone/strumenti (come MAXP del tracker)
+const UP_MS = 600;      // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
 const DOWN_MS = 300;     // una persona in meno deve mancare per 0.3 s prima di spegnere (tollera micro-perdite di tracking)
 const FADE_IN_MS = 1000; // fade-in di uno strumento che entra
 const FADE_OUT_MS = 400; // fade-out di uno strumento che esce (parte subito, non aspetta la fine della nota)
@@ -48,15 +50,24 @@ function fadeTo(k, level, ms) {
 
 // Analizzatori dopo il gain di ogni orbit: misurano quello che si sente davvero (fade compreso)
 const meters = {};
+const fx = {};   // per strumento: [effetto mano destra, effetto mano sinistra] (nodi di src/effects.js, o null)
 function prepareOrbits() {
-  const ac = getAudioContext();
+  const ac = getAudioContext(), ctl = getSuperdoughAudioController();
   for (const k of ORDER) {
-    const out = orbitOut(k);
+    const orbit = ctl.getOrbit(ORBIT[k], [0, 1]), out = orbit.output;
     out.gain.value = 0;                                // orbit creati già muti: nessun lampo a volume pieno
+    // catena effetti tra il bus dell'orbit (che riceve anche delay e riverbero di Strudel) e il fader del volume
+    fx[k] = FX_MAP[k].map(make => make && make(ac));
+    let prev = orbit.summingNode; prev.disconnect();
+    for (const e of fx[k]) if (e) { prev.connect(e.input); prev = e.output; }
+    prev.connect(out);
     const an = new AnalyserNode(ac, { fftSize: 1024 });
     out.connect(an);
     meters[k] = { an, buf: new Float32Array(an.fftSize), env: 0, peak: 0.02 };
   }
+  // limiter sul master: i volumi per prossimità vanno oltre 1 e gli effetti (distorsioni, riverbero) alzano il livello
+  const o = ctl.output, lim = new DynamicsCompressorNode(ac, { threshold: -3, knee: 3, ratio: 14, attack: 0.003, release: 0.15 });
+  o.channelMerger.disconnect(); o.channelMerger.connect(lim); lim.connect(o.destinationGain);
 }
 
 function measure(dt) {
@@ -93,9 +104,12 @@ const num = (v, d) => (typeof v === 'number' ? v : d);
 const assignments = [];     // { k, id, box, hits, level, enteredAt, missingSince, hold }
 const presentSince = new Map(); // id → quando è stata vista per la prima volta (persone non ancora assegnate)
 
+// prossimità → volume: smoothstep tra PROX_MIN_H e PROX_MAX_H, resa più ripida da VOLUME_CURVE (>1),
+// su un'escursione ampia (di default da 0.18 a 1.18: ~16 dB tra lontano e vicino)
 function levelFor(h) {
-  const c = cfgv(), lo = num(c.VOLUME_MIN, 0.4), hi = num(c.VOLUME_MAX, 1);
-  return lo + (hi - lo) * smoothstep(num(c.PROX_MIN_H, 0.3), num(c.PROX_MAX_H, 0.7), h);
+  const c = cfgv(), lo = num(c.VOLUME_MIN, 0.18), hi = num(c.VOLUME_MAX, 1.18);
+  const t = Math.pow(smoothstep(num(c.PROX_MIN_H, 0.3), num(c.PROX_MAX_H, 0.7), h), num(c.VOLUME_CURVE, 1.4));
+  return lo + (hi - lo) * t;
 }
 
 const area = b => b.w * b.h;
@@ -114,7 +128,7 @@ function occludedBy(a, sources) {
 // (quelli "in uscita" non contano: la grafica li accompagna fuori, l'audio li gestisce con la logica sotto).
 function realSources(app, t) {
   const out = app.tracker.slots.map((s, i) => ({
-    id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h },
+    id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h }, hr: s.handR, hl: s.handL,
     present: s.state === 'active' && (s.held || t - s.lastSeen <= SEEN_S),   // 'held': nascosta/persa dal detector ma ancora presente
   }));
   // persone nascoste dentro una sagoma fusa: il tracker ne vede una sola, ma le teste (tracker.crowd) sono di più.
@@ -126,13 +140,27 @@ function realSources(app, t) {
   }
   return out;
 }
-// test senza webcam: N persone finte, tutte a media distanza
+// test senza webcam: N persone finte, tutte a media distanza; tasti R / L alzano la mano destra / sinistra di tutte
+const manualHands = { r: false, l: false };
 function manualSources(n) {
-  return Array.from({ length: n }, (_, i) => ({ id: 'm' + i, hits: 1e9, present: true, box: { cx: (i + 0.5) / n, cy: 0.5, w: 0.15, h: 0.5 } }));
+  return Array.from({ length: n }, (_, i) => ({ id: 'm' + i, hits: 1e9, present: true, hr: manualHands.r, hl: manualHands.l, box: { cx: (i + 0.5) / n, cy: 0.5, w: 0.15, h: 0.5 } }));
+}
+
+// ─────────────── Mani → effetti ───────────────
+// Mano destra = effetto 1, sinistra = effetto 2 (vedi FX_MAP). Il valore va ai nodi con una rampa morbida.
+// Il "sustain" della tastiera (sinistra) passa invece da globalThis.__fx, letto dal pattern a ogni nota.
+const fxKeys = { target: 0, cur: 0 };
+globalThis.__fx = { keysSustain: 0 };
+function setFx(a, r, l) {
+  const I = num(cfgv().FX_INTENSITY, 1), [er, el] = fx[a.k];
+  if (a.fr !== r) { a.fr = r; er?.set(r * I); }
+  if (a.fl !== l) { a.fl = l; if (el) el.set(l * I); else if (a.k === 'keys') fxKeys.target = l * Math.min(1, I); }
+  chips[a.k].dataset.r = r ? '1' : '0'; chips[a.k].dataset.l = l ? '1' : '0';
 }
 
 function releaseAssignment(a) {
   fadeTo(a.k, 0);
+  a.fr = a.fl = undefined; setFx(a, 0, 0);
   assignments.splice(assignments.indexOf(a), 1);
   audio.on[a.k] = false; audio.held[a.k] = false; paintChip(a.k, false, false);
 }
@@ -196,18 +224,23 @@ function updatePeople(sources, now) {
     const tgt = levelFor(a.box.h);
     if (Math.abs(tgt - a.level) > PROX_STEP) { a.level = tgt; fadeTo(a.k, tgt, PROX_FADE_MS); }
   }
+  // effetti: seguono le mani della persona solo se è visibile; in hold (coperta) restano congelati
+  for (const a of assignments) {
+    if (a.hold) continue;
+    const src = a.id != null ? byId.get(a.id) : null;
+    if (src && src.present) setFx(a, !!src.hr, !!src.hl);
+  }
   audio.count = assignments.length;
 }
 
 let manual = null; // tasti 0-5 per testare senza webcam; Esc torna alla webcam
-// Il conteggio arriva dal bus condiviso (app.bus, scritto dal loop grafico): stessa sorgente della grafica.
-// Il bus espone anche gli eventi (bus.entered / bus.exited) e l'intensita' del movimento (bus.motion, 0..1).
-function rawCount(app) { return app.bus ? Math.min(app.bus.count, MAX_PEOPLE) : 0; }
 
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;          // non interferire con il pannello colori (tasto H)
   if (e.key === 'Escape') manual = null;
   else if (/^[0-5]$/.test(e.key)) manual = Number(e.key);
+  else if (e.key === 'r' || e.key === 'R') manualHands.r = !manualHands.r;   // test: mano destra alzata
+  else if (e.key === 'l' || e.key === 'L') manualHands.l = !manualHands.l;   // test: mano sinistra alzata
   else if (e.key === 'i' || e.key === 'I') document.getElementById('hud').classList.toggle('hidden');
 });
 
@@ -219,6 +252,8 @@ function tick() {
     app.audio = audio;
     if (audio.started) updatePeople(manual !== null ? manualSources(manual) : realSources(app, now / 1000), now);
   }
+  fxKeys.cur += (fxKeys.target - fxKeys.cur) * (1 - Math.exp(-dt / 0.3));   // transizione morbida del sustain
+  globalThis.__fx.keysSustain = fxKeys.cur;
   measure(dt);
   requestAnimationFrame(tick);
 }

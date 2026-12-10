@@ -32,10 +32,16 @@ export const DEFAULTS = {
   // volume per prossimita' (altezza bbox della persona = vicinanza alla webcam) e hold su occlusione
   PROX_MIN_H: 0.30,    // altezza bbox (0-1) sotto cui lo strumento sta al volume minimo
   PROX_MAX_H: 0.70,    // altezza bbox sopra cui lo strumento sta al volume massimo
-  VOLUME_MIN: 0.40,    // volume dello strumento di una persona lontana (0-1)
-  VOLUME_MAX: 1.0,     // volume dello strumento di una persona vicina (0-1)
+  VOLUME_MIN: 0.18,    // volume dello strumento di una persona lontana: basso ma ancora udibile
+  VOLUME_MAX: 1.18,    // volume dello strumento di una persona vicina (oltre 1: il master ha un limiter)
+  VOLUME_CURVE: 1.4,   // esponente della curva di prossimita' (1 = smoothstep, >1 = piu' ripida verso il vicino)
   HOLD_MS: 4000,       // quanto tempo uno strumento resta congelato se la sua persona e' coperta da un'altra
   OCCLUSION_OVERLAP_MIN: 0.30, // quota dell'area della persona persa coperta dalla persona piu' vicina
+  // mani alzate (PoseLandmarker) → effetti audio: mano destra = effetto 1, sinistra = effetto 2
+  HAND_RAISE_MARGIN: 0.04, // il polso deve stare sopra la spalla di almeno questa frazione dell'altezza immagine
+  HAND_UP_MS: 120,         // la mano deve restare alzata per questo tempo prima di contare (anti-sfarfallio)
+  HAND_DOWN_MS: 250,       // ...e abbassata per questo tempo prima di spegnere l'effetto
+  FX_INTENSITY: 1.0,       // intensita' (wet) di tutti gli effetti: 0 = nessun effetto, 1 = default, >1 = piu' estremi
   detectFps: 25,
   mirror: true,
   deviceId: '',

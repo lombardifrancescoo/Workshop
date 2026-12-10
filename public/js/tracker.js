@@ -42,6 +42,8 @@ export class Slot {
     this.n = 0; this.hits = 0; this.matched = false;
     this.cx = 0.5; this.cy = 0.5; this.h = 0.1; this.w = 0.1; this.vx = 0; this.vy = 0;
     this.lastSeen = 0; this.exitT = 0; this.held = false; this.need = 3;
+    // mani alzate (PoseLandmarker): stato dopo il debounce + valore grezzo e da quando dura
+    this.handL = false; this.handR = false; this.rawL = false; this.rawR = false; this.sinceL = 0; this.sinceR = 0; this.poseAt = 0;
   }
 }
 
@@ -99,6 +101,37 @@ export class Tracker {
     s.hits++; s.lastSeen = now; s.matched = true; s.held = false;
     if (s.state === 'exiting') { s.state = 'active'; s.exitT = 0; }   // e' rientrata
     if (s.state === 'tentative' && s.hits >= s.need) s.state = 'active';
+  }
+
+  // Mani: ogni scheletro (centro spalle cx,cy in spazio schermo; dl/dr = polso sopra la spalla) va allo slot piu' vicino
+  // in orizzontale. Lo stato passa per un debounce (HAND_UP_MS / HAND_DOWN_MS). Uno slot nascosto ('held') o la cui
+  // posa manca per un attimo mantiene l'ultimo stato; se la posa manca a lungo su una persona visibile, le mani si abbassano.
+  applyPoses(poses, now, cfg) {
+    const S = this.slots, margin = cfg.HAND_RAISE_MARGIN ?? 0.04, up = (cfg.HAND_UP_MS ?? 120) / 1000, down = (cfg.HAND_DOWN_MS ?? 250) / 1000;
+    const pairs = [];
+    poses.forEach((p, pi) => S.forEach((s, si) => {
+      if (s.state !== 'active') return;
+      const dx = Math.abs(p.cx - s.cx);
+      if (dx < Math.max(0.1, 0.6 * s.w)) pairs.push({ pi, si, d: dx + 0.25 * Math.abs(p.cy - s.cy) });
+    }));
+    pairs.sort((a, b) => a.d - b.d);
+    const usedP = new Set(), usedS = new Set();
+    for (const q of pairs) {
+      if (usedP.has(q.pi) || usedS.has(q.si)) continue;
+      usedP.add(q.pi); usedS.add(q.si);
+      const s = S[q.si], p = poses[q.pi];
+      s.poseAt = now;
+      this._hand(s, 'L', p.dl > margin, now, up, down); this._hand(s, 'R', p.dr > margin, now, up, down);
+    }
+    for (const s of S) {
+      if (usedS.has(s.i)) continue;
+      if (s.state !== 'active') { s.handL = s.handR = s.rawL = s.rawR = false; continue; }
+      if (!s.held && now - s.poseAt > 0.8) { this._hand(s, 'L', false, now, up, down); this._hand(s, 'R', false, now, up, down); }
+    }
+  }
+  _hand(s, side, raw, now, up, down) {
+    if (raw !== s['raw' + side]) { s['raw' + side] = raw; s['since' + side] = now; }
+    if (raw !== s['hand' + side] && now - s['since' + side] >= (raw ? up : down)) s['hand' + side] = raw;
   }
 
   // dets: [{n, idx, val, x0,y0,x1,y1 (uv schermo)}]

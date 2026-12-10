@@ -103,6 +103,7 @@ function frame() {
   // il tracker riceve le detections solo quando sono nuove
   const dets = app.detNew ? realDets : []; app.detNew = false;
   app.tracker.update(dets, now, dt, cfg);
+  if (r && r.poses) app.tracker.applyPoses(r.poses, now, cfg);   // mani alzate per slot (nuove ogni ~3 frame di inferenza)
   app.count = Math.min(MAXP, app.tracker.count);
   publishBus(now, dt, W, H);
   const shownCount = app.audio?.started ? app.audio.count : bus.stable;   // con l'audio attivo = strumenti accesi; altrimenti conteggio stabile del tracker
@@ -123,7 +124,7 @@ function frame() {
   renderer.draw(ps, vc.synthLift ? lift(pal, vc.synthLift) : pal, vc, now % 4000, Math.min(1, dens));
 
   fpsAcc += dt; fpsN++; if (fpsAcc > 0.5) { fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
-  if (panelOpen) statEl().textContent = `${fps.toFixed(0)} fps · reali ${app.real} · Persone rilevate: ${shownCount} (tracker ${bus.count}) | Stato colore: ${STATE_NAMES[app.state]} | Livelli audio attivi: ${app.audio ? Object.values(app.audio.levels).filter(v => v > 0.05).length : 0} · ${app.status} · video ${video.videoWidth}x${video.videoHeight} rs${video.readyState} · ${client.mode}/${client.delegate || client.det?.delegate || '-'} · inferenza ${client.stat.total ?? 0}ms (${client.stat.ips ?? 0}/s) · box ${client.stat.boxes ?? 0} · audio ${app.audio?.started ? 'on' : 'off'} [${app.audio ? Object.values(app.audio.levels).map(v => v.toFixed(2)).join(' ') : '-'}]`;
+  if (panelOpen) statEl().textContent = `${fps.toFixed(0)} fps · reali ${app.real} · Persone rilevate: ${shownCount} (tracker ${bus.count}) | Stato colore: ${STATE_NAMES[app.state]} | Livelli audio attivi: ${app.audio ? Object.values(app.audio.levels).filter(v => v > 0.05).length : 0} · ${app.status} · video ${video.videoWidth}x${video.videoHeight} rs${video.readyState} · ${client.mode}/${client.delegate || client.det?.delegate || '-'} · inferenza ${client.stat.total ?? 0}ms (${client.stat.ips ?? 0}/s) · box ${client.stat.boxes ?? 0} · mani [${app.tracker.slots.map(s => (s.handL ? 'L' : '-') + (s.handR ? 'R' : '-')).join(' ')}] · audio ${app.audio?.started ? 'on' : 'off'} [${app.audio ? Object.values(app.audio.levels).map(v => v.toFixed(2)).join(' ') : '-'}]`;
   requestAnimationFrame(frame);
 }
 
