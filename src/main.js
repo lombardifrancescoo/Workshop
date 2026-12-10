@@ -101,12 +101,13 @@ function updateCount(raw) {
   }
 }
 
-// Persone per l'audio: sagome attive viste di recente. Quelle in uscita (che la grafica accompagna
+// Persone per l'audio: sagome attive viste di recente, oppure "tenute" dal tracker perché nascoste da un'altra
+// persona o perse dal detector in mezzo al frame (s.held: non possono essere uscite). Quelle in uscita (che la grafica accompagna
 // fino al bordo) non contano più: lo strumento si spegne subito, la sagoma finisce la sua animazione.
 function rawCount(app) {
   const t = performance.now() / 1000;
   let n = 0;
-  for (const s of app.tracker.slots) if (s.state === 'active' && t - s.lastSeen <= SEEN_S) n++;
+  for (const s of app.tracker.slots) if (s.state === 'active' && (s.held || t - s.lastSeen <= SEEN_S)) n++;
   return Math.min(n, MAX_PEOPLE);
 }
 
