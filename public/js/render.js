@@ -11,14 +11,17 @@ const BG_VS = `#version 300 es
 void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position=vec4(p*2.-1.,0,1); }`;
 const BG_FS = `#version 300 es
 precision highp float; out vec4 o;
-uniform vec2 uRes; uniform float uTime, uFlow, uHaze; uniform vec3 uA, uB, uBody; uniform sampler2D uCov;
+uniform vec2 uRes; uniform float uTime, uFlow, uHaze, uHalo; uniform vec3 uA, uB, uBody; uniform sampler2D uCov;
 ${NOISE}
 void main(){
   vec2 uv = gl_FragCoord.xy/uRes; uv.y = 1.-uv.y; float asp=uRes.x/uRes.y;
-  float t = uTime*0.03*uFlow; vec2 q = vec2(uv.x*asp, uv.y)*1.2;
+  float t = uTime*0.03*uFlow;
+  float br = 1. + 0.10*sin(uTime*0.11) + 0.05*sin(uTime*0.07 + 1.7);            // respiro lento di scala
+  vec2 q = vec2(uv.x*asp, uv.y)*1.1*br + 0.35*vec2(sin(uTime*0.021), cos(uTime*0.017));   // deriva ampia e lentissima
   vec2 w = vec2(vnoise(q+vec2(0.,t)), vnoise(q+vec2(5.2,1.3-t)));
   float n = vnoise(q*1.1 + w*1.8 + t*0.6)*0.65 + vnoise(q*2.3 - w + t)*0.35;
-  vec3 col = uA + uB * (smoothstep(0.38, 0.82, n) * 0.85);   // base nera profonda + aloni scuri morbidi
+  float pulse = 0.85 + 0.15*sin(uTime*0.23 + n*3.);                              // pulsazione lenta di intensita'
+  vec3 col = uA + uB * (smoothstep(0.42, 0.86, n) * pulse * uHalo);             // nero + bagliori scuri appena accennati
   float cov = texture(uCov, uv).r;
   float gr = hash(gl_FragCoord.xy + floor(uTime*14.)*17.3);
   float h = pow(smoothstep(0.0, 1.0, cov), 1.4) * uHaze * (0.45 + 1.1*gr);
@@ -70,7 +73,7 @@ void main(){ float d=length(gl_PointCoord-.5)*2.; float a=smoothstep(1.,.55,d)*v
 const C_VS = `#version 300 es
 precision highp float;
 in vec2 aCell; in vec3 aRnd; in float aE;
-uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr;
+uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr; uniform int uNT; uniform vec4 uT[5];
 uniform vec3 uBody, uGrain;
 out vec4 vCol;
 ${NOISE}
@@ -184,7 +187,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.covTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, CW, CH, gl.RED, gl.UNSIGNED_BYTE, ps.covU8);
     const u = this.bg.u;
-    gl.uniform2f(u.uRes, this.canvas.width, this.canvas.height); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uFlow, cfg.flowSpeed); gl.uniform1f(u.uHaze, cfg.haze);
+    gl.uniform2f(u.uRes, this.canvas.width, this.canvas.height); gl.uniform1f(u.uTime, time); gl.uniform1f(u.uFlow, cfg.flowSpeed); gl.uniform1f(u.uHaze, cfg.haze); gl.uniform1f(u.uHalo, cfg.haloInt);
     gl.uniform3fv(u.uA, pal.a); gl.uniform3fv(u.uB, pal.b); gl.uniform3fv(u.uBody, pal.body); gl.uniform1i(u.uCov, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -209,7 +212,7 @@ export class Renderer {
     gl.useProgram(this.cp.p); gl.bindVertexArray(this.vaoC);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e);
     const c = this.cp.u, cell = ps.cellW;
-    gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
+    gl.uniform1i(c.uNT, ps.nT); gl.uniform4fv(c['uT[0]'] || null, ps.uT); gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
     gl.uniform1f(c.uSize, Math.max(1.2, (0.55 + 1.5 * cfg.grainSize * (H / 1080)))); gl.uniform1f(c.uDpr, this.dpr);
     gl.uniform3fv(c.uBody, pal.body); gl.uniform3fv(c.uGrain, pal.grain);
     gl.drawArrays(gl.POINTS, 0, ps.nc);

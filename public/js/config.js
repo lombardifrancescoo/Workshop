@@ -17,7 +17,8 @@ export const DEFAULT_COLORS = [   // [base nera, alone scuro, grana sfondo, gran
 export const DEFAULTS = {
   particles: 60000,    // particelle della grana di sfondo
   cellPx: 3,           // passo della griglia di grana delle sagome (px): 1 particella per cella
-  edgeGrad: 1.0,       // gradiente centro->bordo della point cloud (alto = bordo piu' rado)
+  edgeGrad: 2.2,       // gradiente centro->bordo della point cloud (alto = bordo piu' rado)
+  haloInt: 0.4,        // intensita' degli aloni colorati dello sfondo
   floatSpeed: 1.0,     // velocita' della fluttuazione lenta dentro la cella
   bgDensity: 1.0,      // densita' grana di sfondo
   grainSize: 1.0,      // dimensione dei punti

@@ -7,7 +7,7 @@
 import { MAXP, GW, GH } from './config.js';
 
 export const CW = 96, CH = 54;
-const BR = 10;   // raggio (celle maschera) del blur largo che da' il nucleo pieno al centro del corpo   // griglia della "nebbia" che dà corpo alle sagome
+   // raggio (celle maschera) del blur largo che da' il nucleo pieno al centro del corpo   // griglia della "nebbia" che dà corpo alle sagome
 
 export class Particles {
   constructor(N) {
@@ -23,6 +23,8 @@ export class Particles {
   // campo di densita' interno: maschera * (0.25 + 0.75 * nucleo), nucleo = blur largo separabile (box, somma mobile)
   _core(sl) {
     const dn = sl.dense, out = sl.core, A = this.tA, B = this.tB;
+    // raggio del blur proporzionale alla larghezza della persona: il gradiente copre tutta la larghezza del busto
+    const BR = Math.max(6, Math.min(26, Math.round((sl.bx1 - sl.bx0) * GW * 0.3)));
     const x0 = Math.max(0, Math.floor(sl.bx0 * GW) - BR - 1), x1 = Math.min(GW - 1, Math.ceil(sl.bx1 * GW) + BR + 1);
     const y0 = Math.max(0, Math.floor(sl.by0 * GH) - BR - 1), y1 = Math.min(GH - 1, Math.ceil(sl.by1 * GH) + BR + 1);
     const inv = 1 / (2 * BR + 1);
@@ -43,8 +45,8 @@ export class Particles {
       }
     }
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.3) / 0.65, nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
-      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.12 + 0.88 * nuc);   // coreDepth: ~1 sull'asse del corpo, ~0.1 sul perimetro
+      const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.12) / 0.8, nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
+      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.35 + 0.65 * nuc);   // coreDepth: 1 sull'asse, ~0.35 sul perimetro e sugli arti sottili (poi elevato a edgeGrad)
     }
     sl.dirty = false;
   }
