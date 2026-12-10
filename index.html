@@ -3,15 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Corridoio – installazione</title>
-<link rel="stylesheet" href="style.css">
+<title>Math House – installazione</title>
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<!-- grafica (public/js): sfondo granuloso + sagome dalle maschere MediaPipe; il video non viene mai mostrato -->
 <canvas id="c"></canvas>
 <video id="cam" playsinline muted></video>
 <div id="count">0</div>
 <div id="err"></div>
 <div id="panel"></div>
-<script type="module" src="js/main.js"></script>
+
+<!-- audio (src/main.js): un click serve a sbloccare l'AudioContext del browser -->
+<button id="start">Avvia Installazione</button>
+<div id="hud">
+  <span class="chip" data-k="bass">Basso</span>
+  <span class="chip" data-k="keys">Tastiera</span>
+  <span class="chip" data-k="drums">Batteria</span>
+  <span class="chip" data-k="guitar">Chitarra</span>
+  <span class="chip" data-k="synth">Synth</span>
+</div>
+<script type="module" src="/js/main.js"></script>
+<script type="module" src="/src/main.js"></script>
 </body>
 </html>

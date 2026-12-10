@@ -31,8 +31,9 @@ $: note(`<
   [c#2@8 e2@4 g#1@4]
 >`)
   .s("sine")
-  .shape(.25)      // un filo di armoniche per farlo sentire anche su casse piccole
-  .lpf(200)
+  .fm(1.5).fmh(1)  // FM con rapporto intero: armoniche medio-basse (calde, non metalliche) udibili su speaker piccoli
+  .shape(.15)      // un filo di saturazione in più
+  .lpf(sine.range(500, 800).slow(8))  // lascia passare le armoniche FM, con una lenta apertura
   .attack(.02).decay(0).sustain(1).release(.08)
   .legato(1)       // ogni nota occupa tutta la sua durata: il suono è continuo
   .gain(.9)
@@ -59,9 +60,9 @@ $: chord(prog)
 // arpeggio di 5 note sugli ottavi (5 contro 8), filtro che si apre lentamente
 $: n("{0 3 1 4 2}%8")
   .chord(prog).anchor("a5").voicing()
-  .s("square")
-  .lpf(sine.range(800, 3500).slow(16))
-  .decay(.12).sustain(0)
-  .gain(.3)
-  .pan(sine.slow(4))
+  .s("sawtooth")   // più armoniche del square: si stacca meglio da chitarra e tastiera
+  .lpf(sine.range(1400, 4200).slow(16))
+  .decay(.25).sustain(0).release(.05)
+  .gain(.5)
+  .pan(sine.range(.3, .7).slow(4))
   .delay(.25).delaytime(.242)

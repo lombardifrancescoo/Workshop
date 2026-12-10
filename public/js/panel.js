@@ -17,6 +17,8 @@ const SLIDERS = [
   ['Deriva della scia', 'trailSpeed', 0, 3, 0.05],
   ['Colore', null],
   ['Transizione colore (s)', 'colorTime', 0.2, 3, 0.1],
+  ['Musica', null],
+  ['Reattività alla musica', 'audioReact', 0, 2, 0.05],
 ];
 
 export function buildPanel(app) {
