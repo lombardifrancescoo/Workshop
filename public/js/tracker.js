@@ -1,14 +1,17 @@
 // Tracking a istanze (max 5 slot) + formazione con "latch" + uscita ancorata alla maschera
 import { MAXP, GW, GH } from './config.js';
+import { countPeople } from './headcount.js';
 
 // Una persona non puo' sparire a meta' inquadratura: puo' solo uscire dai bordi sinistro/destro
 // oppure essere nascosta da un'altra persona (quando le sagome si fondono il detector ne vede una sola).
 const EDGE_MARGIN = 0.08;   // fascia (8% della larghezza) vicino a sinistra/destra = "bordo"
 const OCC_OVERLAP = 0.3;    // intersezione / area del box piu' piccolo per dire "nascosta da un altro"
-const OCC_TTL = 12;         // s: persa dietro un'altra persona, aspetta che si separino
-const GAP_TTL = 4;          // s: persa in mezzo al frame senza nessuno davanti (buco del detector)
+const OCC_TTL = 8;          // s: persa dentro una sagoma fusa piu' larga di una persona, aspetta che si separino
+const GAP_TTL = 1.5;        // s: persa in mezzo al frame senza una sagoma fusa davanti (buco del detector)
+const WIDE = 1.3;           // la sagoma che la copre deve essere almeno 1.3x piu' larga di lei: altrimenti non e' una fusione
 const HELD_GATE = 0.05;     // il raggio di ricerca di una persona "tenuta" cresce di 0.05/s…
 const HELD_GATE_MAX = 0.3;  // …fino a +0.3
+const CROWD_N = 64, CROWD_WIN = 1.2;   // finestra del conteggio per teste: ultimi 1.2 s (max 64 risultati)
 
 function ovl(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) {   // intersezione / area del piu' piccolo (scalari: nessuna allocazione)
   const w = Math.min(ax1, bx1) - Math.max(ax0, bx0), h = Math.min(ay1, by1) - Math.max(ay0, by0);
@@ -37,7 +40,7 @@ export class Slot {
     this.f = 0; this.ft = 0; this.latched = false;
     this.n = 0; this.hits = 0; this.matched = false;
     this.cx = 0.5; this.cy = 0.5; this.h = 0.1; this.w = 0.1; this.vx = 0; this.vy = 0;
-    this.lastSeen = 0; this.exitT = 0; this.held = false;
+    this.lastSeen = 0; this.exitT = 0; this.held = false; this.need = 3;
   }
 }
 
@@ -47,10 +50,36 @@ export class Tracker {
     // buffer riusati a ogni frame: il tracker non alloca nulla nel loop grafico
     this.pd = new Float32Array(64); this.pdi = new Uint8Array(64); this.psi = new Uint8Array(64);
     this.usedD = new Uint8Array(16); this.asgD = new Uint8Array(MAXP); this.asgS = new Uint8Array(MAXP);
+    // conteggio per teste (headcount.js) su una finestra temporale, in un anello di dimensione fissa
+    this.crowd = 0; this.csT = new Float64Array(CROWD_N); this.csK = new Uint8Array(CROWD_N); this.csHead = 0; this.csLen = 0;
+    this.csHist = new Uint8Array(MAXP + 1);
   }
 
   // persone presenti: attive + quelle che stanno ancora uscendo dal campo
   get count() { let c = 0; for (const s of this.slots) if (s.state === 'active' || s.state === 'exiting') c++; return c; }
+
+  // Conteggio "a colpo d'occhio" di ogni nuovo risultato del detector: ogni sagoma vale quante teste distinte ha
+  // (headcount.js). Un frame e' rumoroso, quindi si usa il valore che regge per ~1 s: il 30° percentile degli
+  // ultimi 1.2 s (per salire serve che il numero più alto compaia nel 70% dei risultati; lo stesso per scendere).
+  _crowd(dets, nd, now) {
+    if (nd) {
+      let k = 0; for (let i = 0; i < nd; i++) k += countPeople(dets[i]);
+      this.csT[this.csHead] = now; this.csK[this.csHead] = Math.min(MAXP, k);
+      this.csHead = (this.csHead + 1) % CROWD_N; if (this.csLen < CROWD_N) this.csLen++;
+    }
+    const h = this.csHist; h.fill(0);
+    let n = 0, mn = MAXP;
+    for (let j = 0; j < this.csLen; j++) {
+      const i = (this.csHead - 1 - j + CROWD_N) % CROWD_N;
+      if (now - this.csT[i] > CROWD_WIN) { this.csLen = j; break; }   // i piu' vecchi sono fuori finestra
+      h[this.csK[i]]++; n++; if (this.csK[i] < mn) mn = this.csK[i];
+    }
+    if (n === 0) { this.crowd = 0; return; }
+    if (n < 5) { this.crowd = mn; return; }
+    let acc = 0, target = Math.floor(n * 0.3);                        // 30° percentile dall'istogramma
+    for (let v = 0; v <= MAXP; v++) { acc += h[v]; if (acc > target) { this.crowd = v; return; } }
+    this.crowd = MAXP;
+  }
 
   _alloc() { for (const s of this.slots) if (s.state === 'free') return s; return null; }  // la sesta persona e oltre: ignorata
 
@@ -68,12 +97,13 @@ export class Tracker {
     }
     s.hits++; s.lastSeen = now; s.matched = true; s.held = false;
     if (s.state === 'exiting') { s.state = 'active'; s.exitT = 0; }   // e' rientrata
-    if (s.state === 'tentative' && s.hits >= 3) s.state = 'active';
+    if (s.state === 'tentative' && s.hits >= s.need) s.state = 'active';
   }
 
   // dets: [{n, idx, val, x0,y0,x1,y1 (uv schermo)}]
   update(dets, now, dt, cfg) {
     const S = this.slots, nd = Math.min(dets.length, 16), pd = this.pd, pdi = this.pdi, psi = this.psi, used = this.usedD;
+    this._crowd(dets, nd, now);
     for (let i = 0; i < MAXP; i++) S[i].matched = false;
     used.fill(0);
     let np = 0, na = 0;
@@ -112,11 +142,11 @@ export class Tracker {
       else if (s.state === 'active' && !s.matched) {
         const bx0 = s.cx - s.w / 2, bx1 = s.cx + s.w / 2, by0 = s.cy - s.h / 2, by1 = s.cy + s.h / 2;
         const atEdge = bx0 <= EDGE_MARGIN || bx1 >= 1 - EDGE_MARGIN;
+        // "coperta" solo se c'e' una sagoma che la contiene ed e' abbastanza larga da essere due persone insieme
         let covered = false;
-        for (let di = 0; di < nd && !covered; di++) { const d = dets[di]; covered = ovl(bx0, by0, bx1, by1, d.x0, d.y0, d.x1, d.y1) >= OCC_OVERLAP; }
-        for (let j = 0; j < MAXP && !covered; j++) {
-          const o = S[j];
-          if (o !== s && o.state === 'active' && o.matched) covered = ovl(bx0, by0, bx1, by1, o.cx - o.w / 2, o.cy - o.h / 2, o.cx + o.w / 2, o.cy + o.h / 2) >= OCC_OVERLAP;
+        for (let di = 0; di < nd && !covered; di++) {
+          const d = dets[di];
+          covered = d.x1 - d.x0 >= WIDE * s.w && ovl(bx0, by0, bx1, by1, d.x0, d.y0, d.x1, d.y1) >= OCC_OVERLAP;
         }
         s.held = !atEdge;                                           // al bordo esce, altrimenti la teniamo
         const ttl = atEdge ? cfg.grace : covered ? OCC_TTL : GAP_TTL;

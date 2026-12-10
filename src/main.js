@@ -113,10 +113,18 @@ function occludedBy(a, sources) {
 // sorgenti = persone viste in questo istante. Reali: slot del tracker attivi e visti da poco
 // (quelli "in uscita" non contano: la grafica li accompagna fuori, l'audio li gestisce con la logica sotto).
 function realSources(app, t) {
-  return app.tracker.slots.map((s, i) => ({
+  const out = app.tracker.slots.map((s, i) => ({
     id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h },
-    present: s.state === 'active' && t - s.lastSeen <= SEEN_S,
+    present: s.state === 'active' && (s.held || t - s.lastSeen <= SEEN_S),   // 'held': nascosta/persa dal detector ma ancora presente
   }));
+  // persone nascoste dentro una sagoma fusa: il tracker ne vede una sola, ma le teste (tracker.crowd) sono di più.
+  // Le persone in più diventano sorgenti "virtuali" (stessa posizione della sagoma più larga): prendono uno strumento
+  // come tutte le altre e, se la sagoma si divide o sparisce, passano per l'hold/il rilascio normali.
+  let n = 0, wide = null; for (const o of out) if (o.present) { n++; if (!wide || o.box.w > wide.box.w) wide = o; }
+  for (let i = 0; wide && n + i < Math.min(app.tracker.crowd, MAX_PEOPLE); i++) {
+    out.push({ id: 'c' + i, hits: 1e9, present: true, box: { ...wide.box, h: wide.box.h * 0.9 } });
+  }
+  return out;
 }
 // test senza webcam: N persone finte, tutte a media distanza
 function manualSources(n) {
@@ -192,9 +200,6 @@ function updatePeople(sources, now) {
 }
 
 let manual = null; // tasti 0-5 per testare senza webcam; Esc torna alla webcam
-// Persone per l'audio: sagome attive viste di recente, oppure "tenute" dal tracker perché nascoste da un'altra
-// persona o perse dal detector in mezzo al frame (s.held: non possono essere uscite). Quelle in uscita (che la grafica accompagna
-// fino al bordo) non contano più: lo strumento si spegne subito, la sagoma finisce la sua animazione.
 // Il conteggio arriva dal bus condiviso (app.bus, scritto dal loop grafico): stessa sorgente della grafica.
 // Il bus espone anche gli eventi (bus.entered / bus.exited) e l'intensita' del movimento (bus.motion, 0..1).
 function rawCount(app) { return app.bus ? Math.min(app.bus.count, MAX_PEOPLE) : 0; }
