@@ -14,6 +14,8 @@ const errEl = document.getElementById('err');
 function showErr(t) { errEl.textContent = t; errEl.style.display = 'block'; }
 const renderer = new Renderer(canvas);
 const dbg = createDebug();   // overlay di debug della rilevazione (tasto D)
+let showGraphics = false;    // DEBUG: grafica spenta (sfondo nero + overlay). Tasto G = accende/spegne; metti true per riaccenderla di default
+canvas.style.visibility = showGraphics ? 'visible' : 'hidden';
 let ps;
 
 app.reallocate = () => { ps = new Particles(app.cfg.particles); app.ps = ps; renderer.setParticles(ps); };
@@ -116,14 +118,16 @@ function frame() {
   //    (0 quando è spento o sfumato, quindi la modulazione entra ed esce insieme allo strumento)
   modulate(cfg, app.audio);
 
-  // 3) particelle + colori
-  ps.update(dt, now, app.tracker.slots, vc, W, H);
-  if (ps.version !== cellsVersion) { cellsVersion = ps.version; renderer.setCells(ps); }   // griglia ricostruita (resize / densita')
-  let sumF = 0; for (const s of app.tracker.slots) sumF += s.f;
-  const dTarget = (0.3 + 0.7 * (1 - Math.min(1, sumF * 0.6))) * cfg.bgDensity * vc.densBoost;
-  dens += (dTarget - dens) * (1 - Math.exp(-dt * 2));
-  stepPalette(dt);
-  renderer.draw(ps, vc.synthLift ? lift(pal, vc.synthLift) : pal, vc, now % 4000, Math.min(1, dens));
+  // 3) particelle + colori (spenti in modalita' debug: tasto G li riaccende; tracker, audio e overlay restano attivi)
+  if (showGraphics) {
+    ps.update(dt, now, app.tracker.slots, vc, W, H);
+    if (ps.version !== cellsVersion) { cellsVersion = ps.version; renderer.setCells(ps); }   // griglia ricostruita (resize / densita')
+    let sumF = 0; for (const s of app.tracker.slots) sumF += s.f;
+    const dTarget = (0.3 + 0.7 * (1 - Math.min(1, sumF * 0.6))) * cfg.bgDensity * vc.densBoost;
+    dens += (dTarget - dens) * (1 - Math.exp(-dt * 2));
+    stepPalette(dt);
+    renderer.draw(ps, vc.synthLift ? lift(pal, vc.synthLift) : pal, vc, now % 4000, Math.min(1, dens));
+  } else stepPalette(dt);   // la palette (stato colore) resta aggiornata per le statistiche
 
   dbg.draw(app.tracker.slots, realDets, now, cfg);
 
@@ -139,6 +143,7 @@ addEventListener('keydown', e => {
   if (e.key === 'h' || e.key === 'H') { panelOpen = !panelOpen; panelEl.classList.toggle('open', panelOpen); }
   if (e.key === 'f' || e.key === 'F') { toggleFullscreen(); bootAudio(); }
   if (e.key === 'd' || e.key === 'D') dbg.toggle();
+  if (e.key === 'g' || e.key === 'G') { showGraphics = !showGraphics; canvas.style.visibility = showGraphics ? 'visible' : 'hidden'; }
 });
 // Fullscreen e audio hanno bisogno entrambi di un gesto dell'utente: un solo gesto (F, doppio click,
 // primo click, o fullscreen da altrove come F11) li fa partire insieme. Il click sul pulsante di avvio
