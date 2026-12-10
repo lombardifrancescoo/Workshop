@@ -36,3 +36,12 @@ button{background:#333;color:#eee;border:0;border-radius:5px;padding:3px 9px;cur
 #hud .chip[data-r="1"]::after{content:" · R"}
 /* debug: con la grafica spenta il feed della camera si vede a tutto schermo (specchiato e 'cover', come le coordinate del detector) */
 #cam.show{left:0;top:0;width:100vw;height:100vh;opacity:1;object-fit:cover;transform:scaleX(-1);z-index:0}
+/* mixer: volume per strumento simulando la distanza (tasto M) */
+#mix{position:fixed;top:10px;left:10px;width:300px;display:none;background:rgba(10,10,14,.82);color:#eee;padding:10px 12px;border-radius:8px;font:12px system-ui,sans-serif;z-index:5}
+#mix.open{display:block}
+#mix h3{margin:0 0 8px;font-size:13px}#mix h3 small{font-weight:400;opacity:.6;margin-left:6px}
+#mix .mrow{display:flex;align-items:center;gap:8px;margin:5px 0}
+#mix button{width:76px;padding:3px 0;border-radius:999px;border:1px solid rgba(255,255,255,.35);background:none;color:rgba(255,255,255,.55);cursor:pointer}
+#mix .mrow.on button{background:rgba(255,255,255,.85);color:#000;border-color:#fff}
+#mix input{flex:1}#mix .mv{width:56px;text-align:right;opacity:.7;font-variant-numeric:tabular-nums}
+#mix p{margin:8px 0 0;opacity:.55;font-size:11px}
