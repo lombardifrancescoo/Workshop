@@ -14,8 +14,9 @@ const errEl = document.getElementById('err');
 function showErr(t) { errEl.textContent = t; errEl.style.display = 'block'; }
 const renderer = new Renderer(canvas);
 const dbg = createDebug();   // overlay di debug della rilevazione (tasto D)
-let showGraphics = false;    // DEBUG: grafica spenta (sfondo nero + overlay). Tasto G = accende/spegne; metti true per riaccenderla di default
-canvas.style.visibility = showGraphics ? 'visible' : 'hidden';
+const applyGraphics = () => { canvas.style.visibility = showGraphics ? 'visible' : 'hidden'; video.classList.toggle('show', !showGraphics); };   // grafica spenta = si vede il feed della camera
+let showGraphics = false;    // DEBUG: grafica spenta (feed camera + overlay). Tasto G = accende/spegne; metti true per riaccenderla di default
+applyGraphics();
 let ps;
 
 app.reallocate = () => { ps = new Particles(app.cfg.particles); app.ps = ps; renderer.setParticles(ps); };
@@ -143,7 +144,7 @@ addEventListener('keydown', e => {
   if (e.key === 'h' || e.key === 'H') { panelOpen = !panelOpen; panelEl.classList.toggle('open', panelOpen); }
   if (e.key === 'f' || e.key === 'F') { toggleFullscreen(); bootAudio(); }
   if (e.key === 'd' || e.key === 'D') dbg.toggle();
-  if (e.key === 'g' || e.key === 'G') { showGraphics = !showGraphics; canvas.style.visibility = showGraphics ? 'visible' : 'hidden'; }
+  if (e.key === 'g' || e.key === 'G') { showGraphics = !showGraphics; applyGraphics(); }
 });
 // Fullscreen e audio hanno bisogno entrambi di un gesto dell'utente: un solo gesto (F, doppio click,
 // primo click, o fullscreen da altrove come F11) li fa partire insieme. Il click sul pulsante di avvio
