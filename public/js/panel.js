@@ -19,6 +19,13 @@ const SLIDERS = [
   ['Transizione colore (s)', 'colorTime', 0.2, 3, 0.1],
   ['Musica', null],
   ['Reattività alla musica', 'audioReact', 0, 2, 0.05],
+  ['Volume per prossimità', null],
+  ['Altezza persona lontana', 'PROX_MIN_H', 0.05, 0.9, 0.01],
+  ['Altezza persona vicina', 'PROX_MAX_H', 0.1, 1, 0.01],
+  ['Volume minimo (lontano)', 'VOLUME_MIN', 0, 1, 0.05],
+  ['Volume massimo (vicino)', 'VOLUME_MAX', 0, 1, 0.05],
+  ['Hold su occlusione (ms)', 'HOLD_MS', 0, 15000, 250],
+  ['Sovrapposizione per occlusione', 'OCCLUSION_OVERLAP_MIN', 0.05, 1, 0.05],
 ];
 
 export function buildPanel(app) {

@@ -29,3 +29,5 @@ button{background:#333;color:#eee;border:0;border-radius:5px;padding:3px 9px;cur
 #hud .chip{padding:4px 12px;border-radius:999px;border:1px solid rgba(255,255,255,.35);color:rgba(255,255,255,.45);
  font:12px system-ui,sans-serif;transition:all .4s;text-shadow:0 1px 6px rgba(0,0,0,.4)}
 #hud .chip.on{border-color:#fff;background:rgba(255,255,255,.85);color:#000;text-shadow:none}
+#hud .chip.held{border-style:dashed;background:rgba(255,255,255,.35);color:#000;animation:held 1.2s ease-in-out infinite}
+@keyframes held{50%{opacity:.45}}

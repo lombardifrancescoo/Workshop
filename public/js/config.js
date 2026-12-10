@@ -27,6 +27,13 @@ export const DEFAULTS = {
   colorTime: 1.2,      // durata transizione colore (s)
   grace: 0.5,          // secondi di tolleranza prima di considerare uscita
   audioReact: 1.0,     // quanto la musica modula la grafica (0 = per niente)
+  // volume per prossimita' (altezza bbox della persona = vicinanza alla webcam) e hold su occlusione
+  PROX_MIN_H: 0.30,    // altezza bbox (0-1) sotto cui lo strumento sta al volume minimo
+  PROX_MAX_H: 0.70,    // altezza bbox sopra cui lo strumento sta al volume massimo
+  VOLUME_MIN: 0.40,    // volume dello strumento di una persona lontana (0-1)
+  VOLUME_MAX: 1.0,     // volume dello strumento di una persona vicina (0-1)
+  HOLD_MS: 4000,       // quanto tempo uno strumento resta congelato se la sua persona e' coperta da un'altra
+  OCCLUSION_OVERLAP_MIN: 0.30, // quota dell'area della persona persa coperta dalla persona piu' vicina
   detectFps: 25,
   mirror: true,
   deviceId: '',

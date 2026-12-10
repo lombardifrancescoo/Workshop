@@ -1,6 +1,7 @@
 // Modulo AUDIO dell'installazione.
-// - prende il conteggio persone dal tracker della grafica (public/js, un solo rilevamento MediaPipe)
-// - debounce + ingresso cumulativo degli strumenti (Basso → Tastiera → Batteria → Chitarra → Synth)
+// - prende le persone dal tracker della grafica (public/js, un solo rilevamento MediaPipe)
+// - ogni persona controlla il proprio strumento (Basso → Tastiera → Batteria → Chitarra → Synth, primo libero):
+//   volume per prossimità alla webcam, hold se coperta da un'altra persona, debounce UP_MS/DOWN_MS
 // - fade in tempo reale sul GainNode di ogni strumento (un orbit di superdough per strumento)
 // - misura il livello reale di ogni strumento e lo pubblica in app.audio per modulare la grafica
 import { initStrudel, evaluate, samples, getAudioContext, getSuperdoughAudioController, initAudio } from '@strudel/web/web.mjs'; // sorgente non pre-impacchettato: condivide una sola istanza di core/superdough con soundfonts
@@ -12,7 +13,6 @@ import song from './song.strudel.js?raw';
 
 // ─────────────── Configurazione ───────────────
 const ORDER = ['bass', 'keys', 'drums', 'guitar', 'synth']; // 1 persona → 1° strumento, ecc.
-const MAX_PEOPLE = 5;
 const UP_MS = 600;       // una persona in più deve restare visibile per 0.6 s prima di far entrare uno strumento
 const DOWN_MS = 300;     // una persona in meno deve mancare per 0.3 s prima di spegnere (tollera micro-perdite di tracking)
 const FADE_IN_MS = 1000; // fade-in di uno strumento che entra
@@ -26,8 +26,9 @@ const ENV = { bass: [0.05, 0.4], keys: [0.03, 0.35], drums: [0.01, 0.12], guitar
 // Stato condiviso con la grafica (window.app.audio)
 const audio = {
   started: false,
-  count: 0,                                            // persone dopo il debounce = strumenti attivi
+  count: 0,                                            // strumenti assegnati (= persone con uno strumento, hold compreso)
   on: Object.fromEntries(ORDER.map(k => [k, false])),
+  held: Object.fromEntries(ORDER.map(k => [k, false])), // strumento congelato perché la sua persona è coperta da un'altra
   levels: Object.fromEntries(ORDER.map(k => [k, 0])), // 0..1, livello reale (dopo il fade) di ogni strumento
 };
 
@@ -37,9 +38,9 @@ const audio = {
 // Il tempo del brano non viene mai toccato: gli strumenti spenti girano a volume 0.
 const orbitOut = k => getSuperdoughAudioController().getOrbit(ORBIT[k], [0, 1]).output;
 
-function fadeTo(k, level) {
+function fadeTo(k, level, ms) {
   const g = orbitOut(k).gain, now = getAudioContext().currentTime;
-  const dur = (level > g.value ? FADE_IN_MS : FADE_OUT_MS) / 1000;
+  const dur = (ms ?? (level > g.value ? FADE_IN_MS : FADE_OUT_MS)) / 1000;
   g.cancelScheduledValues(now);
   g.setValueAtTime(g.value, now);
   g.linearRampToValueAtTime(level, now + dur);
@@ -75,41 +76,122 @@ function measure(dt) {
 
 // ─────────────── HUD ───────────────
 const chips = Object.fromEntries([...document.querySelectorAll('#hud .chip')].map(c => [c.dataset.k, c]));
+function paintChip(k, on, held) { chips[k].classList.toggle('on', on); chips[k].classList.toggle('held', held); }
 
-function setActiveCount(n) {
-  ORDER.forEach((k, i) => {
-    const on = i < n;
-    if (audio.started && audio.on[k] !== on) fadeTo(k, on ? 1 : 0);
-    audio.on[k] = on;
-    chips[k].classList.toggle('on', on);
-  });
+// ─────────────── Persone → strumenti (uno per persona) ───────────────
+// Ogni persona (slot del tracker) riceve il primo strumento libero in ORDER e lo controlla da sola:
+//   - volume = prossimità alla webcam (altezza della bbox), tra VOLUME_MIN e VOLUME_MAX;
+//   - se scompare: DOWN_MS di tolleranza, poi fade-out, salvo che sia coperta da una persona più vicina
+//     (occlusione) → hold: lo strumento resta fermo all'ultimo volume per HOLD_MS, in attesa che riappaia.
+// Il brano non si ferma mai: uno strumento libero è semplicemente a volume 0.
+const PROX_FADE_MS = 250; // rampa dei cambi di volume dovuti alla prossimità (più rapida del fade d'ingresso)
+const PROX_STEP = 0.01;   // il gain si ri-programma solo se il target cambia di più di così
+const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / ((b - a) || 1e-6))); return t * t * (3 - 2 * t); };
+const cfgv = () => window.app?.cfg ?? {};
+const num = (v, d) => (typeof v === 'number' ? v : d);
+
+const assignments = [];     // { k, id, box, hits, level, enteredAt, missingSince, hold }
+const presentSince = new Map(); // id → quando è stata vista per la prima volta (persone non ancora assegnate)
+
+function levelFor(h) {
+  const c = cfgv(), lo = num(c.VOLUME_MIN, 0.4), hi = num(c.VOLUME_MAX, 1);
+  return lo + (hi - lo) * smoothstep(num(c.PROX_MIN_H, 0.3), num(c.PROX_MAX_H, 0.7), h);
 }
 
-// ─────────────── Conteggio persone con debounce ───────────────
-let pending = 0, pendingSince = performance.now();
-let manual = null; // tasti 0-5 per testare senza webcam; Esc torna alla webcam
+const area = b => b.w * b.h;
+function overlapOver(a, b) {          // area dell'intersezione / area di a
+  const w = Math.min(a.cx + a.w / 2, b.cx + b.w / 2) - Math.max(a.cx - a.w / 2, b.cx - b.w / 2);
+  const h = Math.min(a.cy + a.h / 2, b.cy + b.h / 2) - Math.max(a.cy - a.h / 2, b.cy - b.h / 2);
+  return w > 0 && h > 0 ? (w * h) / (area(a) || 1e-6) : 0;
+}
+// la persona `a` (persa) è nascosta da una persona presente, più vicina alla webcam e che la copre?
+function occludedBy(a, sources) {
+  const min = num(cfgv().OCCLUSION_OVERLAP_MIN, 0.3);
+  return sources.some(s => s.present && s.id !== a.id && s.box.h > a.box.h && overlapOver(a.box, s.box) >= min);
+}
 
-function updateCount(raw) {
-  const now = performance.now();
-  if (raw !== pending) { pending = raw; pendingSince = now; }
-  const wait = pending > audio.count ? UP_MS : DOWN_MS;
-  if (pending !== audio.count && now - pendingSince >= wait) {
-    // in salita un gradino alla volta (ingressi scaglionati); in discesa tutto subito al nuovo conteggio
-    audio.count = pending > audio.count ? audio.count + 1 : pending;
-    pendingSince = now;
-    setActiveCount(audio.count);
+// sorgenti = persone viste in questo istante. Reali: slot del tracker attivi e visti da poco
+// (quelli "in uscita" non contano: la grafica li accompagna fuori, l'audio li gestisce con la logica sotto).
+function realSources(app, t) {
+  return app.tracker.slots.map((s, i) => ({
+    id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h },
+    present: s.state === 'active' && t - s.lastSeen <= SEEN_S,
+  }));
+}
+// test senza webcam: N persone finte, tutte a media distanza
+function manualSources(n) {
+  return Array.from({ length: n }, (_, i) => ({ id: 'm' + i, hits: 1e9, present: true, box: { cx: (i + 0.5) / n, cy: 0.5, w: 0.15, h: 0.5 } }));
+}
+
+function releaseAssignment(a) {
+  fadeTo(a.k, 0);
+  assignments.splice(assignments.indexOf(a), 1);
+  audio.on[a.k] = false; audio.held[a.k] = false; paintChip(a.k, false, false);
+}
+
+function updatePeople(sources, now) {
+  const byId = new Map(sources.map(s => [s.id, s]));
+  const owned = new Set();
+
+  for (const a of [...assignments]) {
+    let src = a.id != null ? byId.get(a.id) : null;
+    if (src && src.hits < a.hits) { a.id = null; src = null; }   // lo slot è stato riusato da un'altra persona
+    if (src && src.present) {
+      owned.add(a.id);
+      a.missingSince = null; a.hits = src.hits; a.box = src.box;
+      if (a.hold) { a.hold = false; audio.held[a.k] = false; paintChip(a.k, true, false); }   // riagganciata: riprende il volume dinamico
+      continue;
+    }
+    // persona non visibile in questo istante
+    if (a.missingSince == null) a.missingSince = now;
+    const gone = now - a.missingSince;
+    if (a.hold) {
+      if (gone >= num(cfgv().HOLD_MS, 4000)) releaseAssignment(a);          // hold scaduto: fade-out normale
+    } else if (gone >= DOWN_MS) {
+      if (occludedBy(a, sources)) {                                         // coperta da una persona più vicina
+        a.hold = true; audio.held[a.k] = true; paintChip(a.k, true, true);   // → volume congelato, niente fade-out
+      } else releaseAssignment(a);
+    }
   }
+
+  // persone presenti senza strumento: riagganciano uno strumento in attesa oppure ne ricevono uno nuovo
+  for (const s of sources) {
+    if (!s.present || owned.has(s.id)) { if (!s.present) presentSince.delete(s.id); continue; }
+    if (!presentSince.has(s.id)) presentSince.set(s.id, now);
+    // 1) riaggancio: compare vicino alla posizione di uno strumento rimasto senza proprietario
+    const orphans = assignments.filter(a => a.missingSince != null && !owned.has(a.id));
+    let best = null, bd = Infinity;
+    for (const a of orphans) {
+      const d = Math.hypot(s.box.cx - a.box.cx, s.box.cy - a.box.cy);
+      if (d < 0.18 + 0.35 * Math.max(s.box.h, a.box.h) && d < bd) { best = a; bd = d; }
+    }
+    if (best) {
+      best.id = s.id; best.hits = s.hits; best.box = s.box; best.missingSince = null; owned.add(s.id); presentSince.delete(s.id);
+      if (best.hold) { best.hold = false; audio.held[best.k] = false; paintChip(best.k, true, false); }
+      continue;
+    }
+    // 2) nuova persona: dopo UP_MS prende il primo strumento libero
+    if (now - presentSince.get(s.id) < UP_MS) continue;
+    const k = ORDER.find(k => !assignments.some(a => a.k === k));
+    if (!k) continue;                                                        // sesta persona e oltre: nessuno strumento
+    const level = levelFor(s.box.h);
+    assignments.push({ k, id: s.id, box: s.box, hits: s.hits, level, enteredAt: now, missingSince: null, hold: false });
+    owned.add(s.id); presentSince.delete(s.id);
+    fadeTo(k, level, FADE_IN_MS);
+    audio.on[k] = true; paintChip(k, true, false);
+  }
+  for (const id of [...presentSince.keys()]) if (!byId.get(id)?.present) presentSince.delete(id);
+
+  // volume dinamico: segue la prossimità di chi è visibile (non durante il fade d'ingresso, non in hold)
+  for (const a of assignments) {
+    if (a.hold || a.missingSince != null || now - a.enteredAt < FADE_IN_MS) continue;
+    const tgt = levelFor(a.box.h);
+    if (Math.abs(tgt - a.level) > PROX_STEP) { a.level = tgt; fadeTo(a.k, tgt, PROX_FADE_MS); }
+  }
+  audio.count = assignments.length;
 }
 
-// Persone per l'audio: sagome attive viste di recente. Quelle in uscita (che la grafica accompagna
-// fino al bordo) non contano più: lo strumento si spegne subito, la sagoma finisce la sua animazione.
-function rawCount(app) {
-  const t = performance.now() / 1000;
-  let n = 0;
-  for (const s of app.tracker.slots) if (s.state === 'active' && t - s.lastSeen <= SEEN_S) n++;
-  return Math.min(n, MAX_PEOPLE);
-}
-
+let manual = null; // tasti 0-5 per testare senza webcam; Esc torna alla webcam
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;          // non interferire con il pannello colori (tasto H)
   if (e.key === 'Escape') manual = null;
@@ -123,7 +205,7 @@ function tick() {
   const app = window.app;
   if (app) {
     app.audio = audio;
-    updateCount(manual ?? rawCount(app));
+    if (audio.started) updatePeople(manual !== null ? manualSources(manual) : realSources(app, now / 1000), now);
   }
   measure(dt);
   requestAnimationFrame(tick);
@@ -147,9 +229,7 @@ async function startAudio() {
   await initAudio();      // carica gli AudioWorklet di superdough sul contesto appena creato
   prepareOrbits();
   await evaluate(song);   // parte subito con tutti gli strumenti a volume 0
-  audio.started = true;
-  for (const k of ORDER) audio.on[k] = false;
-  setActiveCount(audio.count); // chi è già davanti alla camera fa entrare subito i suoi strumenti
+  audio.started = true;   // da qui in poi updatePeople() assegna gli strumenti alle persone presenti
 }
 
 const btn = document.getElementById('start');
