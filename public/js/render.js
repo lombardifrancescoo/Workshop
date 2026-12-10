@@ -58,26 +58,32 @@ void main(){ float d=length(gl_PointCoord-.5)*2.; float a=smoothstep(1.,.55,d)*v
 
 const C_VS = `#version 300 es
 precision highp float;
-in vec2 aCell; in float aE;
+in vec2 aCell; in vec3 aRnd; in float aE;
 uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr;
 uniform vec3 uBody, uGrain;
 out vec4 vCol;
 ${NOISE}
 void main(){
   if(aE < 0.01){ gl_Position = vec4(2.,2.,2.,1.); gl_PointSize = 0.; vCol = vec4(0); return; }
-  float id = float(gl_VertexID);
-  vec2 sd = vec2(hash(vec2(id, 1.7)), hash(vec2(id, 9.3)));
-  float t = uTime*0.10*uFloat;                                    // fluttuazione molto lenta
-  // campo smooth a bassa frequenza (coerente tra celle vicine) + piccola parte individuale
-  vec2 n = vec2(vnoise(aCell*0.008 + vec2(t, 3.1)), vnoise(aCell*0.008 + vec2(7.7, -t))) - 0.5;
-  vec2 m = vec2(vnoise(sd*60. + vec2(t*1.3, 0.)), vnoise(sd*60. + vec2(0., t*1.3) + 11.)) - 0.5;
-  vec2 off = (sd - 0.5)*0.9 + n*0.7 + m*0.5;                      // in unita' di cella: posizione irregolare + deriva lenta
-  float l = length(off)/0.75; off /= sqrt(1. + l*l);              // limite morbido: mai oltre 0.75 cella dal centro
+  // casualita' per-particella da attributi (NON da hash(gl_VertexID): con id grandi perde precisione e diventa costante)
+  vec3 r = aRnd;
+  float t = uTime*0.10*uFloat;
+  vec2 n = vec2(vnoise(aCell*0.006 + vec2(t, 3.1)), vnoise(aCell*0.006 + vec2(7.7, -t))) - 0.5;   // deriva coerente, lenta
+  vec2 m = vec2(vnoise(r.xy*40. + vec2(t*1.7, 0.)), vnoise(r.yz*40. + vec2(0., t*1.7) + 11.)) - 0.5; // deriva individuale
+  vec2 off = (r.xy - 0.5)*1.5 + n*0.9 + m*0.8;                    // jitter ampio: nessuna riga/colonna visibile
+  float l = length(off)/0.75; off /= sqrt(1. + l*l*l*l);          // morbido, mai oltre 0.75 cella dal centro
   vec2 pos = aCell + off*uCellSz;
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
-  gl_PointSize = uSize * (0.8 + 0.4*sd.x) * uDpr;
-  vec3 c = mix(uBody, uGrain, step(0.88, sd.y)*0.5);
-  vCol = vec4(c, aE*0.95);
+  // dimensioni organiche: molto pulviscolo fine + qualche granulo piu' morbido (come lo sfondo)
+  float sz = 0.25 + 0.85*r.z*r.z*r.z + 0.3*r.z;
+  sz *= mix(0.6, 1.15, smoothstep(0.2, 0.95, aE));                // nucleo: punti piu' presenti; perimetro: piu' minuti
+  gl_PointSize = max(1.5, uSize * sz * uDpr);
+  // opacita' modulata da rumore lento: texture vellutata, non piatta
+  float tone = vnoise(aCell*0.02 + vec2(t*1.5, -t)) * 0.6 + vnoise(aCell*0.07 - vec2(t, t*0.7)) * 0.4;
+  float op = (0.45 + 0.75*tone) * (0.7 + 0.3*fract(r.x*17.3));
+  vec3 c = mix(uBody, uGrain, step(0.9, fract(r.y*13.7))*0.6);
+  c = mix(c, uBody*1.12, smoothstep(0.6, 1., aE)*0.5);           // centro leggermente piu' luminoso
+  vCol = vec4(c, clamp(aE*(0.55+0.6*aE)*op*1.15, 0., 0.97));
 }`;
 
 function prog(gl, vs, fs) {
@@ -121,6 +127,11 @@ export class Renderer {
     gl.bindVertexArray(this.vaoC);
     this.bufCell = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufCell); gl.bufferData(gl.ARRAY_BUFFER, ps.centers, gl.STATIC_DRAW);
     this._attr(this.cp.p, 'aCell', 2, 8, 0);
+    const rn = new Float32Array(ps.nc * 3); for (let i = 0; i < rn.length; i++) rn[i] = Math.random();
+    if (this.bufR) gl.deleteBuffer(this.bufR);
+    this.bufR = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufR); gl.bufferData(gl.ARRAY_BUFFER, rn, gl.STATIC_DRAW);
+    this._attr(this.cp.p, 'aRnd', 3, 12, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.bufCell);
     this.bufE = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferData(gl.ARRAY_BUFFER, ps.e.byteLength, gl.DYNAMIC_DRAW);
     this._attr(this.cp.p, 'aE', 1, 4, 0);
   }
@@ -153,7 +164,7 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.bufE); gl.bufferSubData(gl.ARRAY_BUFFER, 0, ps.e);
     const c = this.cp.u, cell = ps.cellW;
     gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
-    gl.uniform1f(c.uSize, Math.max(2, cell * 0.8 * cfg.grainSize)); gl.uniform1f(c.uDpr, this.dpr);
+    gl.uniform1f(c.uSize, Math.max(1.5, cell * 1.0 * cfg.grainSize)); gl.uniform1f(c.uDpr, this.dpr);
     gl.uniform3fv(c.uBody, pal.body); gl.uniform3fv(c.uGrain, pal.grain);
     gl.drawArrays(gl.POINTS, 0, ps.nc);
   }

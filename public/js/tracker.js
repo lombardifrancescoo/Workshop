@@ -26,13 +26,14 @@ export class Slot {
     this.i = i;
     this.idx = new Uint16Array(GW * GH);
     this.val = new Uint8Array(GW * GH);
+    this.core = new Float32Array(GW * GH); this.dirty = false;   // campo di densita' interno 0..1 (ricalcolato a ogni nuova maschera)
     this.dense = new Uint8Array(GW * GH);  // maschera morbida (0..255) campionata dalla griglia di grana
     this.bx0 = 0; this.bx1 = 1; this.by0 = 0; this.by1 = 1; this.cx0 = 0.5;   // bbox ultimo rilevamento; cx0 = centro al momento della perdita
     this.reset();
   }
   buildMaps() {
     const dn = this.dense, n = this.n, idx = this.idx, val = this.val;
-    dn.fill(0);
+    dn.fill(0); this.dirty = true;
     for (let j = 0; j < n; j++) dn[idx[j]] = val[j];
   }
   reset() {

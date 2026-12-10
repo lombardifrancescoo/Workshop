@@ -6,7 +6,8 @@
 // sul posto (persistenza della scia). La fluttuazione lenta attorno al centro della cella e' nello shader.
 import { MAXP, GW, GH } from './config.js';
 
-export const CW = 96, CH = 54;   // griglia della "nebbia" che dà corpo alle sagome
+export const CW = 96, CH = 54;
+const BR = 7;   // raggio (celle maschera) del blur largo che da' il nucleo pieno al centro del corpo   // griglia della "nebbia" che dà corpo alle sagome
 
 export class Particles {
   constructor(N) {
@@ -14,6 +15,36 @@ export class Particles {
     this.cov = new Float32Array(CW * CH); this.covU8 = new Uint8Array(CW * CH);
     this.cellPx = 0; this._W = 0; this._H = 0; this.PW = 0; this.PH = 0; this.nc = 0; this.version = 0;
     this.cellW = 1; this.cellH = 1;
+    this.tA = new Float32Array(GW * GH); this.tB = new Float32Array(GW * GH);
+  }
+
+  // campo di densita' interno: maschera * (0.25 + 0.75 * nucleo), nucleo = blur largo separabile (box, somma mobile)
+  _core(sl) {
+    const dn = sl.dense, out = sl.core, A = this.tA, B = this.tB;
+    const x0 = Math.max(0, Math.floor(sl.bx0 * GW) - BR - 1), x1 = Math.min(GW - 1, Math.ceil(sl.bx1 * GW) + BR + 1);
+    const y0 = Math.max(0, Math.floor(sl.by0 * GH) - BR - 1), y1 = Math.min(GH - 1, Math.ceil(sl.by1 * GH) + BR + 1);
+    const inv = 1 / (2 * BR + 1);
+    for (let y = y0; y <= y1; y++) {           // passata orizzontale
+      let acc = 0; const r = y * GW;
+      for (let x = x0 - BR; x <= x0 + BR; x++) if (x >= 0 && x < GW) acc += dn[r + x];
+      for (let x = x0; x <= x1; x++) {
+        A[r + x] = acc * inv;
+        const a = x + BR + 1, b = x - BR; if (a < GW) acc += dn[r + a]; if (b >= 0) acc -= dn[r + b];
+      }
+    }
+    for (let x = x0; x <= x1; x++) {           // passata verticale
+      let acc = 0;
+      for (let y = y0 - BR; y <= y0 + BR; y++) if (y >= 0 && y < GH) acc += A[y * GW + x];
+      for (let y = y0; y <= y1; y++) {
+        B[y * GW + x] = acc * inv;
+        const a = y + BR + 1, b = y - BR; if (a < GH) acc += A[a * GW + x]; if (b >= 0) acc -= A[b * GW + x];
+      }
+    }
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.3) / 0.65, nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
+      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.25 + 0.75 * nuc);   // 0..255
+    }
+    sl.dirty = false;
   }
 
   alloc(N) {   // grana di sfondo
@@ -28,12 +59,13 @@ export class Particles {
     this._W = W; this._H = H; this.cellPx = cellPx;
     const PW = Math.max(1, Math.round(W / cellPx)), PH = Math.max(1, Math.round(H / cellPx)), nc = PW * PH;
     this.PW = PW; this.PH = PH; this.nc = nc; this.cellW = W / PW; this.cellH = H / PH;
-    this.centers = new Float32Array(nc * 2); this.rank = new Float32Array(nc);
+    this.centers = new Float32Array(nc * 2); this.rank = new Float32Array(nc); this.thr = new Float32Array(nc);
     this.e = new Float32Array(nc); this.tgt = new Float32Array(nc); this.covIdx = new Uint16Array(nc);
     for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
       const c = y * PW + x;
       this.centers[2 * c] = (x + 0.5) * this.cellW; this.centers[2 * c + 1] = (y + 0.5) * this.cellH;
       this.rank[c] = (x * 0.7548776662 + y * 0.5698402910) % 1;          // sequenza R2: sfoltimento uniforme (mai a grumi)
+      this.thr[c] = Math.random();                                         // soglia fissa per cella: distribuzione organica
       this.covIdx[c] = Math.min(CH - 1, (y * CH / PH) | 0) * CW + Math.min(CW - 1, (x * CW / PW) | 0);
     }
     this.version++;
@@ -46,7 +78,8 @@ export class Particles {
     tgt.fill(0);
     for (let s = 0; s < MAXP; s++) {
       const sl = slots[s]; if (sl.state === 'free' || sl.f <= 0.001 || !sl.n) continue;
-      const f = sl.f, dn = sl.dense;
+      if (sl.dirty) this._core(sl);
+      const f = sl.f, dn = sl.core, thr = this.thr, gam = cfg.edgeGrad;
       // persona in uscita: la maschera (ultima nota) viaggia rigidamente con la sagoma verso il bordo
       const shift = sl.state === 'exiting' ? (sl.cx - sl.cx0) * W : 0;
       const xa = Math.max(0, Math.floor((sl.bx0 * W + shift) / cw) - 2), xb = Math.min(PW - 1, Math.ceil((sl.bx1 * W + shift) / cw) + 2);
@@ -61,12 +94,15 @@ export class Particles {
           const xl = x0 >= 0, xr = x0 + 1 < GW;
           const v00 = ra >= 0 && xl ? dn[ra + x0] : 0, v10 = ra >= 0 && xr ? dn[ra + x0 + 1] : 0;
           const v01 = rb >= 0 && xl ? dn[rb + x0] : 0, v11 = rb >= 0 && xr ? dn[rb + x0 + 1] : 0;
-          const m = ((v00 + (v10 - v00) * fx) * (1 - fy) + (v01 + (v11 - v01) * fx) * fy) * (1 / 255);
+          let m = ((v00 + (v10 - v00) * fx) * (1 - fy) + (v01 + (v11 - v01) * fx) * fy) * (1 / 255);
           if (m < 0.02) continue;
+          if (gam !== 1) m = Math.pow(m, gam);
           const c = cy * PW + cx;
           // fattore di formazione = moltiplicatore globale (densita' + opacita'), bloccato a 1 a formazione completa
           let k = (f - rank[c] * 0.5) * 2; k = k < 0 ? 0 : k > 1 ? 1 : k;
-          const v = m * k; if (v > tgt[c]) tgt[c] = v;     // unione delle persone: nessun taglio, nessuna sovraesposizione
+          // attivazione probabilistica: la cella si accende solo se coreDensity supera la sua soglia fissa
+          const on = (m - thr[c]) * 12 + 0.5; if (on <= 0) continue;
+          const v = (on > 1 ? 1 : on) * (0.5 + 0.5 * m) * k; if (v > tgt[c]) tgt[c] = v;     // unione delle persone: nessun taglio, nessuna sovraesposizione
         }
       }
     }
