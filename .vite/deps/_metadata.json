@@ -1,0 +1,55 @@
+{
+  "hash": "9f9582df",
+  "configHash": "ba03bedb",
+  "lockfileHash": "a5c7a9e0",
+  "browserHash": "7616c0a0",
+  "optimized": {
+    "@strudel/web/web.mjs": {
+      "src": "../../node_modules/@strudel/web/web.mjs",
+      "file": "@strudel_web_web__mjs.js",
+      "fileHash": "32fa766c",
+      "needsInterop": false
+    },
+    "@strudel/soundfonts": {
+      "src": "../../node_modules/@strudel/soundfonts/dist/index.mjs",
+      "file": "@strudel_soundfonts.js",
+      "fileHash": "0c0305f9",
+      "needsInterop": false
+    }
+  },
+  "chunks": {
+    "dist-MICBVJUH": {
+      "file": "dist-MICBVJUH.js"
+    },
+    "dist-JVVWCVPK": {
+      "file": "dist-JVVWCVPK.js"
+    },
+    "chunk-DRNVTOGV": {
+      "file": "chunk-DRNVTOGV.js"
+    },
+    "dist-LKUJ6YWZ": {
+      "file": "dist-LKUJ6YWZ.js"
+    },
+    "chunk-SETBFHOM": {
+      "file": "chunk-SETBFHOM.js"
+    },
+    "dist-BJQTGCTY": {
+      "file": "dist-BJQTGCTY.js"
+    },
+    "chunk-L3NCH65S": {
+      "file": "chunk-L3NCH65S.js"
+    },
+    "dist-Z7VXHY5N": {
+      "file": "dist-Z7VXHY5N.js"
+    },
+    "chunk-W7DUWYM5": {
+      "file": "chunk-W7DUWYM5.js"
+    },
+    "chunk-U3LU4C2M": {
+      "file": "chunk-U3LU4C2M.js"
+    },
+    "chunk-AU2CSTRE": {
+      "file": "chunk-AU2CSTRE.js"
+    }
+  }
+}
