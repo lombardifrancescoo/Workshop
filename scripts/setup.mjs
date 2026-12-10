@@ -1,6 +1,6 @@
 // Prepara i file di MediaPipe in locale (public/), così la webcam funziona senza CDN a runtime.
 // - copia i file WASM da node_modules
-// - scarica (una sola volta) il modello Pose Landmarker "lite"
+// - scarica (una sola volta) il modello Pose Landmarker "full"
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const wasmSrc = resolve(root, 'node_modules/@mediapipe/tasks-vision/wasm');
 const wasmDst = resolve(root, 'public/mediapipe/wasm');
-const modelDst = resolve(root, 'public/models/pose_landmarker_lite.task');
+const modelDst = resolve(root, 'public/models/pose_landmarker_full.task');
 const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';
+  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task';
 
 if (existsSync(wasmSrc)) {
   mkdirSync(wasmDst, { recursive: true });

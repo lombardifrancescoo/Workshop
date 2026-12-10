@@ -92,7 +92,7 @@ async function startAudio() {
 async function startPose() {
   const fileset = await FilesetResolver.forVisionTasks('/mediapipe/wasm');
   const make = delegate => PoseLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: '/models/pose_landmarker_lite.task', delegate },
+    baseOptions: { modelAssetPath: '/models/pose_landmarker_full.task', delegate },
     runningMode: 'VIDEO',
     numPoses: MAX_PEOPLE,
     // soglie più basse del default (0.5): il tracker filtra i falsi positivi (CONFIRM_HITS), il detector perde meno persone
@@ -147,7 +147,7 @@ $('start').addEventListener('click', async () => {
     status.textContent = 'Carico audio e suoni…';
     await startAudio();
     status.textContent = 'Attivo la webcam e il rilevamento…';
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
     await video.play();
     const landmarker = await startPose();
     status.textContent = 'In ascolto: entra nell’inquadratura. (Prova: tasti 0–5 per simulare, Esc per tornare alla webcam)';
