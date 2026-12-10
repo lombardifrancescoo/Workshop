@@ -31,9 +31,6 @@ const SLIDERS = [
   ['Hold su occlusione (ms)', 'HOLD_MS', 0, 15000, 250],
   ['Sovrapposizione per occlusione', 'OCCLUSION_OVERLAP_MIN', 0.05, 1, 0.05],
   ['Mani ed effetti', null],
-  ['Soglia mano alzata (polso sopra spalla)', 'HAND_RAISE_MARGIN', -0.05, 0.3, 0.005],
-  ['Mano alzata dopo (ms)', 'HAND_UP_MS', 0, 600, 10],
-  ['Mano abbassata dopo (ms)', 'HAND_DOWN_MS', 0, 1000, 10],
   ['Intensità effetti', 'FX_INTENSITY', 0, 1.5, 0.05],
 ];
 

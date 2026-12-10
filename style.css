@@ -34,3 +34,5 @@ button{background:#333;color:#eee;border:0;border-radius:5px;padding:3px 9px;cur
 /* mani alzate (effetto 1 = destra, effetto 2 = sinistra) mostrate sul chip dello strumento */
 #hud .chip[data-l="1"]::before{content:"L · "}
 #hud .chip[data-r="1"]::after{content:" · R"}
+/* debug: con la grafica spenta il feed della camera si vede a tutto schermo (specchiato e 'cover', come le coordinate del detector) */
+#cam.show{left:0;top:0;width:100vw;height:100vh;opacity:1;object-fit:cover;transform:scaleX(-1);z-index:0}

@@ -11,6 +11,10 @@ const GAP_TTL = 1.5;        // s: persa in mezzo al frame senza una sagoma fusa 
 const WIDE = 1.3;           // la sagoma che la copre deve essere almeno 1.3x piu' larga di lei: altrimenti non e' una fusione
 const HELD_GATE = 0.05;     // il raggio di ricerca di una persona "tenuta" cresce di 0.05/s…
 const HELD_GATE_MAX = 0.3;  // …fino a +0.3
+const MIN_NEW_H = 0.25;     // una nuova persona deve essere alta almeno il 25% dello schermo (scarta frammenti: testa, braccio, ombre)
+const FRAGMENT_IN = 0.8;    // ...e non puo' stare per l'80% dentro il box di una persona gia' attiva, se e' molto piu' piccola (frammento)
+const NEW_HITS = 5;         // frame consecutivi prima che una nuova persona diventi attiva
+const MATURE_HITS = 20;     // solo chi e' stato visto cosi' a lungo viene "tenuto" (hold/uscita); i frammenti sparisce subito
 const CROWD_N = 64, CROWD_WIN = 1.2;   // finestra del conteggio per teste: ultimi 1.2 s (max 64 risultati)
 
 function ovl(ax0, ay0, ax1, ay1, bx0, by0, bx1, by1) {   // intersezione / area del piu' piccolo (scalari: nessuna allocazione)
@@ -41,9 +45,7 @@ export class Slot {
     this.f = 0; this.ft = 0; this.latched = false;
     this.n = 0; this.hits = 0; this.matched = false;
     this.cx = 0.5; this.cy = 0.5; this.h = 0.1; this.w = 0.1; this.vx = 0; this.vy = 0;
-    this.lastSeen = 0; this.exitT = 0; this.held = false; this.need = 3;
-    // mani alzate (PoseLandmarker): stato dopo il debounce + valore grezzo e da quando dura
-    this.handL = false; this.handR = false; this.rawL = false; this.rawR = false; this.sinceL = 0; this.sinceR = 0; this.poseAt = 0;
+    this.lastSeen = 0; this.exitT = 0; this.held = false; this.need = NEW_HITS;
   }
 }
 
@@ -84,6 +86,17 @@ export class Tracker {
     this.crowd = MAXP;
   }
 
+  // La rilevazione e' piccola e sta (quasi) tutta dentro il box di una persona attiva molto piu' grande?
+  _isFragment(d) {
+    const da = (d.x1 - d.x0) * (d.y1 - d.y0);
+    for (let i = 0; i < MAXP; i++) {
+      const o = this.slots[i]; if (o.state !== 'active') continue;
+      const oa = o.w * o.h; if (da > 0.5 * oa) continue;
+      if (ovl(d.x0, d.y0, d.x1, d.y1, o.cx - o.w / 2, o.cy - o.h / 2, o.cx + o.w / 2, o.cy + o.h / 2) >= FRAGMENT_IN) return true;
+    }
+    return false;
+  }
+
   _alloc() { for (const s of this.slots) if (s.state === 'free') return s; return null; }  // la sesta persona e oltre: ignorata
 
   _apply(s, d, now, merged) {
@@ -101,37 +114,6 @@ export class Tracker {
     s.hits++; s.lastSeen = now; s.matched = true; s.held = false;
     if (s.state === 'exiting') { s.state = 'active'; s.exitT = 0; }   // e' rientrata
     if (s.state === 'tentative' && s.hits >= s.need) s.state = 'active';
-  }
-
-  // Mani: ogni scheletro (centro spalle cx,cy in spazio schermo; dl/dr = polso sopra la spalla) va allo slot piu' vicino
-  // in orizzontale. Lo stato passa per un debounce (HAND_UP_MS / HAND_DOWN_MS). Uno slot nascosto ('held') o la cui
-  // posa manca per un attimo mantiene l'ultimo stato; se la posa manca a lungo su una persona visibile, le mani si abbassano.
-  applyPoses(poses, now, cfg) {
-    const S = this.slots, margin = cfg.HAND_RAISE_MARGIN ?? 0.04, up = (cfg.HAND_UP_MS ?? 120) / 1000, down = (cfg.HAND_DOWN_MS ?? 250) / 1000;
-    const pairs = [];
-    poses.forEach((p, pi) => S.forEach((s, si) => {
-      if (s.state !== 'active') return;
-      const dx = Math.abs(p.cx - s.cx);
-      if (dx < Math.max(0.1, 0.6 * s.w)) pairs.push({ pi, si, d: dx + 0.25 * Math.abs(p.cy - s.cy) });
-    }));
-    pairs.sort((a, b) => a.d - b.d);
-    const usedP = new Set(), usedS = new Set();
-    for (const q of pairs) {
-      if (usedP.has(q.pi) || usedS.has(q.si)) continue;
-      usedP.add(q.pi); usedS.add(q.si);
-      const s = S[q.si], p = poses[q.pi];
-      s.poseAt = now;
-      this._hand(s, 'L', p.dl > margin, now, up, down); this._hand(s, 'R', p.dr > margin, now, up, down);
-    }
-    for (const s of S) {
-      if (usedS.has(s.i)) continue;
-      if (s.state !== 'active') { s.handL = s.handR = s.rawL = s.rawR = false; continue; }
-      if (!s.held && now - s.poseAt > 0.8) { this._hand(s, 'L', false, now, up, down); this._hand(s, 'R', false, now, up, down); }
-    }
-  }
-  _hand(s, side, raw, now, up, down) {
-    if (raw !== s['raw' + side]) { s['raw' + side] = raw; s['since' + side] = now; }
-    if (raw !== s['hand' + side] && now - s['since' + side] >= (raw ? up : down)) s['hand' + side] = raw;
   }
 
   // dets: [{n, idx, val, x0,y0,x1,y1 (uv schermo)}]
@@ -167,12 +149,13 @@ export class Tracker {
     }
     for (let di = 0; di < nd; di++) {    // nuove istanze (oltre la quinta: ignorate)
       const d = dets[di]; if (used[di] || d.n < 70) continue;
+      if (d.y1 - d.y0 < MIN_NEW_H || this._isFragment(d)) continue;   // frammento di una persona gia' tracciata: non e' una persona nuova
       const s = this._alloc(); if (!s) continue;
       s.reset(); s.state = 'tentative'; s.lastSeen = now; this._apply(s, d, now);
     }
     for (let i = 0; i < MAXP; i++) {
       const s = S[i];
-      if (s.state === 'tentative' && !s.matched && now - s.lastSeen > 0.25) s.reset();
+      if ((s.state === 'tentative' || (s.state === 'active' && s.hits < MATURE_HITS)) && !s.matched && now - s.lastSeen > 0.25) s.reset();   // frammenti/falsi positivi: spariscono subito, niente hold
       else if (s.state === 'active' && !s.matched) {
         const bx0 = s.cx - s.w / 2, bx1 = s.cx + s.w / 2, by0 = s.cy - s.h / 2, by1 = s.cy + s.h / 2;
         const atEdge = bx0 <= EDGE_MARGIN || bx1 >= 1 - EDGE_MARGIN;
