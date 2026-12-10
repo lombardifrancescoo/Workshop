@@ -154,6 +154,13 @@ function setFx(a, r, l) {
   chips[a.k].dataset.r = r > 0.05 ? '1' : '0'; chips[a.k].dataset.l = l > 0.05 ? '1' : '0';
 }
 
+// Gli effetti seguono la vicinanza alla webcam ma partono tardi: restano a zero finché la figura non è già vicina
+// (proxOf < FX_START), poi crescono fino al massimo. L'effetto 2 parte un po' dopo il primo (FX_START + 0.15).
+function fxFromProximity(a) {
+  const t = proxOf(a.box.h), s = Math.min(0.85, num(cfgv().FX_START, 0.65));
+  setFx(a, Math.round(smoothstep(s, 1, t) * 20) / 20, Math.round(smoothstep(s + 0.15, 1, t) * 20) / 20);
+}
+
 function releaseAssignment(a) {
   fadeTo(a.k, 0);
   a.fr = a.fl = undefined; setFx(a, 0, 0);
@@ -225,9 +232,7 @@ function updatePeople(sources, now) {
     if (a.hold) continue;
     const src = a.id != null ? byId.get(a.id) : null;
     if (!src || !src.present) continue;
-    // niente mani: gli effetti seguono la vicinanza alla webcam (come il volume). Effetto 1 cresce subito, effetto 2 solo da meta' strada.
-    const t = proxOf(a.box.h);
-    setFx(a, Math.round(t * 20) / 20, Math.round(smoothstep(0.5, 1, t) * 20) / 20);
+    fxFromProximity(a);
   }
   audio.count = assignments.length;
 }
@@ -268,8 +273,7 @@ function manualStep(now) {
       const tgt = levelFor(a.box.h);
       if (Math.abs(tgt - a.level) > PROX_STEP) { a.level = tgt; fadeTo(a.k, tgt, PROX_FADE_MS); }
     }
-    const t = proxOf(a.box.h);
-    setFx(a, Math.round(t * 20) / 20, Math.round(smoothstep(0.5, 1, t) * 20) / 20);
+    fxFromProximity(a);
   }
 }
 
