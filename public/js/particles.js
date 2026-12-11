@@ -7,6 +7,11 @@
 import { MAXP, GW, GH } from './config.js';
 
 export const CW = 96, CH = 54;
+// Smoothing della migrazione delle particelle tra le sagome (tutti 1/s, tempo di assestamento ~3/rate):
+const WEIGHT_UP = 1.6;    // un nuovo bersaglio guadagna peso in ~1.9 s: le particelle scivolano verso la nuova figura
+const WEIGHT_DOWN = 1.2;  // un bersaglio che esce perde peso in ~2.5 s: le sue particelle confluiscono sulle altre
+const CELL_RISE = 14;     // velocita' con cui una cella si accende (1/s; era 30): comparsa graduale invece di un pop, i movimenti restano reattivi
+const BOX_RATE = 8;       // inseguimento del box bersaglio (~0.4 s)
    // raggio (celle maschera) del blur largo che da' il nucleo pieno al centro del corpo   // griglia della "nebbia" che dà corpo alle sagome
 
 export class Particles {
@@ -15,38 +20,54 @@ export class Particles {
     this.cov = new Float32Array(CW * CH); this.covU8 = new Uint8Array(CW * CH);
     this.cellPx = 0; this._W = 0; this._H = 0; this.PW = 0; this.PH = 0; this.nc = 0; this.version = 0;
     this.cellW = 1; this.cellH = 1;
-    this.G = 0; this.nT = 0; this.nS = 0; this.nD = 0;   // cattura delle particelle di sfondo + flussi di duplicazione
+    this.G = 0; this.nT = 0; this.nS = 0; this.nD = 0;
+    this.uTw = new Float32Array(5);   // peso (0..1) di ogni slot come bersaglio di cattura, con easing: niente salti quando una persona entra/esce   // cattura delle particelle di sfondo + flussi di duplicazione
     this.uT = new Float32Array(20); this.uS = new Float32Array(20); this.uD = new Float32Array(20); this.uDS = new Float32Array(5);
-    this.tA = new Float32Array(GW * GH); this.tB = new Float32Array(GW * GH);
+    this.tA = new Float32Array(GW * GH); this.tB = new Float32Array(GW * GH); this.tC = new Float32Array(GW * GH);
   }
 
-  // campo di densita' interno: maschera * (0.25 + 0.75 * nucleo), nucleo = blur largo separabile (box, somma mobile)
-  _core(sl) {
-    const dn = sl.dense, out = sl.core, A = this.tA, B = this.tB;
-    // raggio del blur proporzionale alla larghezza della persona: il gradiente copre tutta la larghezza del busto
-    const BR = Math.max(6, Math.min(26, Math.round((sl.bx1 - sl.bx0) * GW * 0.3)));
-    const x0 = Math.max(0, Math.floor(sl.bx0 * GW) - BR - 1), x1 = Math.min(GW - 1, Math.ceil(sl.bx1 * GW) + BR + 1);
-    const y0 = Math.max(0, Math.floor(sl.by0 * GH) - BR - 1), y1 = Math.min(GH - 1, Math.ceil(sl.by1 * GH) + BR + 1);
-    const inv = 1 / (2 * BR + 1);
+  // blur a scatola separabile (somma mobile) di dn dentro il rettangolo [x0..x1]x[y0..y1]; risultato in out (0..255)
+  _blur(dn, out, R, x0, x1, y0, y1) {
+    const A = this.tA, inv = 1 / (2 * R + 1);
     for (let y = y0; y <= y1; y++) {           // passata orizzontale
       let acc = 0; const r = y * GW;
-      for (let x = x0 - BR; x <= x0 + BR; x++) if (x >= 0 && x < GW) acc += dn[r + x];
+      for (let x = x0 - R; x <= x0 + R; x++) if (x >= 0 && x < GW) acc += dn[r + x];
       for (let x = x0; x <= x1; x++) {
         A[r + x] = acc * inv;
-        const a = x + BR + 1, b = x - BR; if (a < GW) acc += dn[r + a]; if (b >= 0) acc -= dn[r + b];
+        const a = x + R + 1, b = x - R; if (a < GW) acc += dn[r + a]; if (b >= 0) acc -= dn[r + b];
       }
     }
     for (let x = x0; x <= x1; x++) {           // passata verticale
       let acc = 0;
-      for (let y = y0 - BR; y <= y0 + BR; y++) if (y >= 0 && y < GH) acc += A[y * GW + x];
+      for (let y = y0 - R; y <= y0 + R; y++) if (y >= 0 && y < GH) acc += A[y * GW + x];
       for (let y = y0; y <= y1; y++) {
-        B[y * GW + x] = acc * inv;
-        const a = y + BR + 1, b = y - BR; if (a < GH) acc += A[a * GW + x]; if (b >= 0) acc -= A[b * GW + x];
+        out[y * GW + x] = acc * inv;
+        const a = y + R + 1, b = y - R; if (a < GH) acc += A[a * GW + x]; if (b >= 0) acc -= A[b * GW + x];
       }
     }
+  }
+
+  // campo di densita' interno: maschera * (0.35 + 0.65 * nucleo). Il nucleo e' il blur LARGO (gradiente centro->bordo del corpo)
+  // piu' un blur STRETTO per le parti sottili: in un braccio o una gamba il blur largo vede quasi solo "bordo" e dava ~0.35^gamma
+  // (cioe' ~10% delle celle accese): gli arti apparivano radi e sfocati. Dove il blur largo e' basso ma lo stretto e' pieno
+  // (struttura sottile) il nucleo viene alzato: gli arti restano densi lungo il loro asse, il corpo mantiene il suo gradiente.
+  _core(sl) {
+    const dn = sl.dense, out = sl.core, B = this.tB, C = this.tC;
+    const BR = Math.max(6, Math.min(26, Math.round((sl.bx1 - sl.bx0) * GW * 0.3)));   // raggio proporzionale alla larghezza della persona
+    const pad = BR + 2;
+    const x0 = Math.max(0, Math.floor(sl.bx0 * GW) - pad), x1 = Math.min(GW - 1, Math.ceil(sl.bx1 * GW) + pad);
+    const y0 = Math.max(0, Math.floor(sl.by0 * GH) - pad), y1 = Math.min(GH - 1, Math.ceil(sl.by1 * GH) + pad);
+    this._blur(dn, B, BR, x0, x1, y0, y1);
+    this._blur(dn, C, 2, x0, x1, y0, y1);
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.12) / 0.8, nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
-      out[i] = dn[i] * (255 / 255 * 255 / 255) * (0.35 + 0.65 * nuc);   // coreDepth: 1 sull'asse, ~0.35 sul perimetro e sugli arti sottili (poi elevato a edgeGrad)
+      const i = y * GW + x, w = B[i] * (1 / 255), k = (w - 0.12) / 0.8;
+      let nuc = k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k);
+      const ws = C[i] * (1 / 255);
+      if (ws > 0.55 && w < 0.55) {                                   // struttura sottile: stretto pieno, largo vuoto
+        const t = Math.min(1, (ws - 0.55) / 0.3), u = Math.min(1, (0.55 - w) / 0.2);
+        const thin = 0.9 * t * t * (3 - 2 * t) * u * u * (3 - 2 * u); if (thin > nuc) nuc = thin;
+      }
+      out[i] = dn[i] * (0.35 + 0.65 * nuc);
     }
     sl.dirty = false;
   }
@@ -80,17 +101,26 @@ export class Particles {
   // c'e' qualcuno, torna a 0 in ~3 s quando esce l'ultimo). Le persone successive si formano duplicando le sagome gia' presenti:
   // flussi sorgente -> destinazione finche' la loro formazione non e' completa.
   _flows(slots, dt, W, H) {
-    let maxF = 0, nT = 0, nS = 0, nD = 0; const T = this.uT, S = this.uS, D = this.uD, DS = this.uDS;
+    let maxF = 0, nT = 0, nS = 0, nD = 0; const T = this.uT, S = this.uS, D = this.uD, DS = this.uDS, TW = this.uTw, slotOn = this._slotOn || (this._slotOn = new Uint8Array(5));
+    slotOn.fill(0);
     for (let i = 0; i < MAXP; i++) {
       const sl = slots[i]; if (sl.state === 'free') continue;
       if (sl.f > maxF) maxF = sl.f;
       if (sl.f <= 0.001) continue;
       const cx = sl.cx * W, cy = sl.cy * H, hx = Math.max(8, sl.w * W * 0.32), hy = Math.max(8, sl.h * H * 0.38);
-      if (nT < 5) { const o = nT++ * 4; T[o] = cx; T[o + 1] = cy; T[o + 2] = hx; T[o + 3] = hy; }
+      slotOn[i] = 1; const o = i * 4;
+      if (TW[i] < 0.02) { T[o] = cx; T[o + 1] = cy; T[o + 2] = hx; T[o + 3] = hy; }          // slot appena comparso: parte da li'
+      else { const kb = 1 - Math.exp(-dt * BOX_RATE); T[o] += (cx - T[o]) * kb; T[o + 1] += (cy - T[o + 1]) * kb; T[o + 2] += (hx - T[o + 2]) * kb; T[o + 3] += (hy - T[o + 3]) * kb; }
+      nT++;
       if ((sl.state === 'active' || sl.state === 'exiting') && sl.f >= 0.6 && nS < 5) { const o = nS++ * 4; S[o] = cx; S[o + 1] = cy; S[o + 2] = hx; S[o + 3] = hy; }
       if (sl.state === 'active' && sl.f < 0.995 && nD < 5) { const o = nD * 4; D[o] = cx; D[o + 1] = cy; D[o + 2] = hx; D[o + 3] = hy; DS[nD++] = Math.pow(1 - sl.f, 0.8); }
     }
-    if (nT > 0) this.nT = nT;                  // senza persone si tengono gli ultimi bersagli: le particelle tornano da li' allo sfondo
+    // pesi dei bersagli: salgono/scendono con easing (WEIGHT_UP / WEIGHT_DOWN al secondo) invece di cambiare di colpo.
+    // Senza persone si tengono gli ultimi bersagli e pesi: le particelle tornano da li' allo sfondo (G -> 0)
+    if (nT > 0) {
+      this.nT = 5;
+      for (let i = 0; i < 5; i++) { const tgtW = slotOn[i], r = tgtW > TW[i] ? WEIGHT_UP : WEIGHT_DOWN; TW[i] += (tgtW - TW[i]) * (1 - Math.exp(-dt * r)); if (TW[i] < 0.001 && !tgtW) TW[i] = 0; }
+    }
     this.nS = nS; this.nD = nD;
     this.G = maxF >= this.G ? maxF : Math.max(maxF, this.G - dt / 3);
   }
@@ -134,7 +164,7 @@ export class Particles {
       }
     }
     // visibilita': sale subito, scende lentamente sul posto (persistenza della scia)
-    const kUp = 1 - Math.exp(-dt * 30), dec = Math.exp(-dt / Math.max(0.08, cfg.trailLife * 0.35)), cov = this.cov, covIdx = this.covIdx;
+    const kUp = 1 - Math.exp(-dt * (cfg.cellRise ?? CELL_RISE)), dec = Math.exp(-dt / Math.max(0.08, cfg.trailLife * 0.35)), cov = this.cov, covIdx = this.covIdx;
     cov.fill(0);
     for (let c = 0; c < nc; c++) {
       const t = tgt[c]; let v = e[c];

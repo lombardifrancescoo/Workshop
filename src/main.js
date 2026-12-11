@@ -19,6 +19,7 @@ const UP_MS = 600;       // una persona in più deve restare visibile per 0.6 s 
 const DOWN_MS = 300;     // una persona in meno deve mancare per 0.3 s prima di spegnere (tollera micro-perdite di tracking)
 const FADE_IN_MS = 1000; // fade-in di uno strumento che entra
 const FADE_OUT_MS = 400; // fade-out di uno strumento che esce (parte subito, non aspetta la fine della nota)
+const FUSED_W = 0.3;     // larghezza minima (frazione del frame) di una sagoma per contare come persone fuse (teste in piu')
 const SEEN_S = 0.25;     // una sagoma conta per l'audio solo se il detector l'ha vista negli ultimi 0.25 s
 const DS = 'https://raw.githubusercontent.com/felixroos/dough-samples/main';
 const ORBIT = { bass: 1, keys: 2, drums: 3, guitar: 4, synth: 5 }; // stessi numeri di .orbit(n) in song.strudel.js
@@ -46,6 +47,7 @@ function fadeTo(k, level, ms) {
   g.cancelScheduledValues(now);
   g.setValueAtTime(g.value, now);
   g.setTargetAtTime(level, now, dur / 4);   // rampa esponenziale morbida: parte subito, nessun click, ~98% a fine durata
+  if (level === 0) g.setValueAtTime(0, now + dur * 1.5);   // silenzio vero a fine fade (la rampa esponenziale da sola non arriva mai a 0)
 }
 
 // Analizzatori dopo il gain di ogni orbit: misurano quello che si sente davvero (fade compreso)
@@ -129,15 +131,21 @@ function occludedBy(a, sources) {
 // (quelli "in uscita" non contano: la grafica li accompagna fuori, l'audio li gestisce con la logica sotto).
 function realSources(app, t) {
   const out = app.tracker.slots.map((s, i) => ({
-    id: i, hits: s.hits, box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h },
-    present: s.state === 'active' && (s.held || t - s.lastSeen <= SEEN_S),   // 'held': nascosta/persa dal detector ma ancora presente
+    id: i, hits: s.hits, gone: s.state === 'exiting' || s.state === 'free', box: { cx: s.cx, cy: s.cy, w: s.w, h: s.h },
+    // per l'audio una persona c'e' solo se MediaPipe l'ha vista da poco, oppure e' nascosta da un'altra figura (covered):
+    // una persona persa in mezzo all'inquadratura (held dalla grafica per qualche secondo) NON tiene lo strumento acceso
+    // + deve stare davvero dentro l'inquadratura: centro nella fascia 7%..93% e larghezza minima. Una persona che esce di lato
+    // lascia un frammento sul bordo che il rilevatore puo' continuare a vedere: per l'audio e' gia' uscita.
+    present: s.state === 'active' && (t - s.lastSeen <= SEEN_S || s.covered) && s.cx > 0.07 && s.cx < 0.93 && s.w > 0.05,
   }));
   // persone nascoste dentro una sagoma fusa: il tracker ne vede una sola, ma le teste (tracker.crowd) sono di più.
   // Le persone in più diventano sorgenti "virtuali" (stessa posizione della sagoma più larga): prendono uno strumento
   // come tutte le altre e, se la sagoma si divide o sparisce, passano per l'hold/il rilascio normali.
   let n = 0, wide = null; for (const o of out) if (o.present) { n++; if (!wide || o.box.w > wide.box.w) wide = o; }
+  // solo se la sagoma e' davvero larga (due persone fuse): un frammento sul bordo o un conteggio teste in ritardo non crea persone fantasma
+  if (wide && wide.box.w < FUSED_W) wide = null;
   for (let i = 0; wide && n + i < Math.min(app.tracker.crowd, MAX_PEOPLE); i++) {
-    out.push({ id: 'c' + i, hits: 1e9, present: true, box: { ...wide.box, h: wide.box.h * 0.9 } });
+    out.push({ id: 'c' + i, virt: true, hits: 1e9, present: true, box: { ...wide.box, h: wide.box.h * 0.9 } });
   }
   return out;
 }
@@ -158,7 +166,7 @@ function setFx(a, r, l) {
 // (proxOf < FX_START), poi crescono fino al massimo. L'effetto 2 parte un po' dopo il primo (FX_START + 0.15).
 function fxFromProximity(a) {
   const t = proxOf(a.box.h), s = Math.min(0.85, num(cfgv().FX_START, 0.65));
-  setFx(a, Math.round(smoothstep(s, 1, t) * 20) / 20, Math.round(smoothstep(s + 0.15, 1, t) * 20) / 20);
+  setFx(a, Math.round(smoothstep(s, 1, t) * 20) / 20, Math.round(smoothstep(s + 0.12, 1, t) * 20) / 20);
 }
 
 function releaseAssignment(a) {
@@ -184,6 +192,7 @@ function updatePeople(sources, now) {
     // persona non visibile in questo istante
     if (a.missingSince == null) a.missingSince = now;
     const gone = now - a.missingSince;
+    if (src && src.gone) { releaseAssignment(a); continue; }               // la persona sta uscendo / non c'e' piu': lo strumento scompare subito, niente hold
     if (a.hold) {
       if (gone >= num(cfgv().HOLD_MS, 4000)) releaseAssignment(a);          // hold scaduto: fade-out normale
     } else if (gone >= DOWN_MS) {
@@ -198,7 +207,8 @@ function updatePeople(sources, now) {
     if (!s.present || owned.has(s.id)) { if (!s.present) presentSince.delete(s.id); continue; }
     if (!presentSince.has(s.id)) presentSince.set(s.id, now);
     // 1) riaggancio: compare vicino alla posizione di uno strumento rimasto senza proprietario
-    const orphans = assignments.filter(a => a.missingSince != null && !owned.has(a.id));
+    // le sorgenti virtuali (teste in piu' in una sagoma fusa) non riagganciano strumenti rimasti orfani: chi e' uscito non resuscita
+    const orphans = s.virt ? [] : assignments.filter(a => a.missingSince != null && !owned.has(a.id));
     let best = null, bd = Infinity;
     for (const a of orphans) {
       const d = Math.hypot(s.box.cx - a.box.cx, s.box.cy - a.box.cy);

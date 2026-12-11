@@ -12,6 +12,7 @@ const SLIDERS = [
   ['Densità centro sagoma', 'coreDens', 0.5, 3, 0.1],
   ['Intensità aloni sfondo', 'haloInt', 0, 1, 0.02],
   ['Velocità fluttuazione sagome', 'floatSpeed', 0.1, 3, 0.05],
+  ['Turbolenza interna (ampiezza)', 'microAmp', 0, 2.5, 0.05],
   ['Densità grana sfondo', 'bgDensity', 0.1, 1, 0.05],
   ['Dimensione grana', 'grainSize', 0.4, 2.5, 0.05],
   ['Nebbia nelle sagome', 'haze', 0, 1, 0.05],

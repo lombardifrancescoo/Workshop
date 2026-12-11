@@ -6,7 +6,7 @@ import { countPeople } from './headcount.js';
 // oppure essere nascosta da un'altra persona (quando le sagome si fondono il detector ne vede una sola).
 const EDGE_MARGIN = 0.08;   // fascia (8% della larghezza) vicino a sinistra/destra = "bordo"
 const OCC_OVERLAP = 0.3;    // intersezione / area del box piu' piccolo per dire "nascosta da un altro"
-const OCC_TTL = 8;          // s: persa dentro una sagoma fusa piu' larga di una persona, aspetta che si separino
+const OCC_TTL = 600;        // s: persa mentre e' nella fascia centrale e c'e' un'altra figura visibile: resta (stima/ultima posizione) finche' non riappare o esce di lato
 const GAP_TTL = 1.5;        // s: persa in mezzo al frame senza una sagoma fusa davanti (buco del detector)
 const WIDE = 1.3;           // la sagoma che la copre deve essere almeno 1.3x piu' larga di lei: altrimenti non e' una fusione
 const HELD_GATE = 0.05;     // il raggio di ricerca di una persona "tenuta" cresce di 0.05/s…
@@ -45,7 +45,7 @@ export class Slot {
     this.f = 0; this.ft = 0; this.latched = false;
     this.n = 0; this.hits = 0; this.matched = false;
     this.cx = 0.5; this.cy = 0.5; this.h = 0.1; this.w = 0.1; this.vx = 0; this.vy = 0;
-    this.lastSeen = 0; this.exitT = 0; this.held = false; this.need = NEW_HITS;
+    this.lastSeen = 0; this.exitT = 0; this.held = false; this.covered = false; this.need = NEW_HITS;
   }
 }
 
@@ -111,7 +111,7 @@ export class Tracker {
       s.vx += ((ncx - s.cx) / dtd - s.vx) * 0.3; s.vy += ((ncy - s.cy) / dtd - s.vy) * 0.3;
       s.cx += (ncx - s.cx) * a; s.cy += (ncy - s.cy) * a; s.h += (nh - s.h) * a; s.w += (nw - s.w) * a;
     }
-    s.hits++; s.lastSeen = now; s.matched = true; s.held = false;
+    s.hits++; s.lastSeen = now; s.matched = true; s.held = false; s.covered = false;
     if (s.state === 'exiting') { s.state = 'active'; s.exitT = 0; }   // e' rientrata
     if (s.state === 'tentative' && s.hits >= s.need) s.state = 'active';
   }
@@ -165,7 +165,11 @@ export class Tracker {
           const d = dets[di];
           covered = d.x1 - d.x0 >= WIDE * s.w && ovl(bx0, by0, bx1, by1, d.x0, d.y0, d.x1, d.y1) >= OCC_OVERLAP;
         }
+        // c'e' un'altra figura visibile (rilevata ora o da pochissimo)? Allora la persona persa e' presumibilmente dietro/accanto a lei.
+        // Se l'ultima posizione e' nella fascia centrale (non ha toccato i margini laterali) non puo' essere uscita: resta attiva.
+        if (!covered && !atEdge) for (let k = 0; k < MAXP; k++) { const o = S[k]; if (o !== s && o.state === 'active' && (o.matched || now - o.lastSeen < 0.5)) { covered = true; break; } }
         s.held = !atEdge;                                           // al bordo esce, altrimenti la teniamo
+        s.covered = covered;                                        // nascosta da un'altra figura: l'audio la tiene (hold), altrimenti no
         const ttl = atEdge ? cfg.grace : covered ? OCC_TTL : GAP_TTL;
         if (now - s.lastSeen > ttl) {    // la sagoma prosegue verso il bordo piu' vicino, ancorata alla maschera
           s.state = 'exiting'; s.exitT = 0; s.held = false; s.cx0 = s.cx;

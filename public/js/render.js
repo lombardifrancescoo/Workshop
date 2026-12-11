@@ -7,6 +7,36 @@ float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
 `;
 
+// Simplex noise 3D (Ashima Arts / Stefan Gustavson, licenza MIT): turbolenza organica e continua per il flusso interno delle sagome
+const SIMPLEX = `
+vec3 m289(vec3 x){ return x - floor(x*(1./289.))*289.; } vec4 m289(vec4 x){ return x - floor(x*(1./289.))*289.; }
+vec4 perm(vec4 x){ return m289(((x*34.)+1.)*x); } vec4 tis(vec4 r){ return 1.79284291400159 - 0.85373472095314*r; }
+float snoise(vec3 v){
+  const vec2 C = vec2(1./6., 1./3.); const vec4 D = vec4(0., .5, 1., 2.);
+  vec3 i = floor(v + dot(v, C.yyy)), x0 = v - i + dot(i, C.xxx);
+  vec3 g = step(x0.yzx, x0.xyz), l = 1. - g, i1 = min(g.xyz, l.zxy), i2 = max(g.xyz, l.zxy);
+  vec3 x1 = x0 - i1 + C.xxx, x2 = x0 - i2 + C.yyy, x3 = x0 - D.yyy;
+  i = m289(i);
+  vec4 p = perm(perm(perm(i.z + vec4(0., i1.z, i2.z, 1.)) + i.y + vec4(0., i1.y, i2.y, 1.)) + i.x + vec4(0., i1.x, i2.x, 1.));
+  vec3 ns = 0.142857142857*D.wyz - D.xzx;
+  vec4 j = p - 49.*floor(p*ns.z*ns.z), x_ = floor(j*ns.z), y_ = floor(j - 7.*x_);
+  vec4 x = x_*ns.x + ns.yyyy, y = y_*ns.x + ns.yyyy, h = 1. - abs(x) - abs(y);
+  vec4 b0 = vec4(x.xy, y.xy), b1 = vec4(x.zw, y.zw), s0 = floor(b0)*2.+1., s1 = floor(b1)*2.+1., sh = -step(h, vec4(0.));
+  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy, a1 = b1.xzyw + s1.xzyw*sh.zzww;
+  vec3 p0 = vec3(a0.xy, h.x), p1 = vec3(a0.zw, h.y), p2 = vec3(a1.xy, h.z), p3 = vec3(a1.zw, h.w);
+  vec4 nr = tis(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3))); p0 *= nr.x; p1 *= nr.y; p2 *= nr.z; p3 *= nr.w;
+  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.); m = m*m;
+  return 42.*dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+}
+// curl noise 2D (rotore del campo scalare): flusso senza sorgenti ne' pozzi, le particelle girano invece di ammassarsi
+vec2 curl2(vec2 p, float t){
+  const float e = 0.35;
+  float dx = snoise(vec3(p + vec2(e, 0.), t)) - snoise(vec3(p - vec2(e, 0.), t));
+  float dy = snoise(vec3(p + vec2(0., e), t)) - snoise(vec3(p - vec2(0., e), t));
+  return vec2(dy, -dx) / (2.*e);
+}
+`;
+
 const BG_VS = `#version 300 es
 void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position=vec4(p*2.-1.,0,1); }`;
 const BG_FS = `#version 300 es
@@ -34,7 +64,7 @@ void main(){
 const P_VS = `#version 300 es
 precision highp float;
 in vec2 aBase; in float aSeed;
-uniform vec2 uRes; uniform float uTime, uFlow, uDens, uSize, uDpr, uG; uniform int uNT; uniform vec4 uT[5];
+uniform vec2 uRes; uniform float uTime, uFlow, uDens, uSize, uDpr, uG; uniform int uNT; uniform vec4 uT[5]; uniform float uTw[5];
 uniform vec3 uGrain, uBody;
 out vec4 vCol;
 ${NOISE}
@@ -52,8 +82,19 @@ void main(){
   vec2 pos = bg*uRes + vec2(sin(uTime*1.3+ph), cos(uTime*1.1+ph*1.7)) * 1.2;
   // cattura: la particella parte dallo sfondo e converge dentro la sagoma man mano che questa si forma (uG)
   float cq = clamp(uG*1.3 - aSeed*0.3, 0., 1.), keep = 1.;
-  if(cq > 0. && uNT > 0){
-    int ti = min(int(fract(aSeed*7.13)*float(uNT)), uNT-1); vec4 bx = uT[ti];
+  if(cq > 0. && uNT > 0 && (uTw[0]+uTw[1]+uTw[2]+uTw[3]+uTw[4]) > 0.001){
+    // bersaglio = media pesata tra gli slot, con appartenenza MORBIDA (soglie sfumate): quando i pesi cambiano la particella
+    // scivola da una sagoma all'altra invece di saltare
+    float tot = 0.; for(int k=0;k<5;k++) tot += uTw[k];
+    float u = fract(aSeed*7.13)*tot, c0 = 0., bw = 0.07*tot + 1e-4;
+    vec4 bx = vec4(0.); float msum = 0.; float lastC = 0.; int lastK = 0;
+    for(int k=0;k<5;k++){
+      if(uTw[k] < 0.001) continue;
+      float c1 = c0 + uTw[k];
+      float lo = (c0 <= 0.) ? 1. : smoothstep(c0-bw, c0+bw, u), hi = (c1 >= tot - 1e-4) ? 0. : smoothstep(c1-bw, c1+bw, u);
+      float m = lo*(1.-hi); bx += uT[k]*m; msum += m; c0 = c1; lastK = k;
+    }
+    bx = msum > 0.001 ? bx/msum : uT[lastK];
     float ang = 6.2832*fract(aSeed*91.7), rr = sqrt(fract(aSeed*53.3));
     vec2 tp = bx.xy + vec2(cos(ang), sin(ang))*rr*bx.zw, d = tp - pos, perp = vec2(-d.y, d.x);
     float e = cq*cq*(3.-2.*cq);
@@ -73,10 +114,11 @@ void main(){ float d=length(gl_PointCoord-.5)*2.; float a=smoothstep(1.,.55,d)*v
 const C_VS = `#version 300 es
 precision highp float;
 in vec2 aCell; in vec3 aRnd; in float aE; in float aE2;
-uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr, uCore; uniform int uNT; uniform vec4 uT[5];
+uniform vec2 uRes, uCellSz; uniform float uTime, uFloat, uSize, uDpr, uCore, uMicro; uniform int uNT; uniform vec4 uT[5];
 uniform vec3 uBody, uGrain;
 out vec4 vCol;
 ${NOISE}
+${SIMPLEX}
 void main(){
   int layer = gl_InstanceID;           // 0 = particella di base; 1..3 = micro-particelle extra nel nucleo
   vec3 r = layer == 0 ? aRnd : fract(aRnd + float(layer)*vec3(0.618, 0.382, 0.771));
@@ -90,18 +132,33 @@ void main(){
   vec2 m = vec2(vnoise(r.xy*40. + vec2(t*1.7, 0.)), vnoise(r.yz*40. + vec2(0., t*1.7) + 11.)) - 0.5; // deriva individuale
   vec2 off = (r.xy - 0.5)*1.5 + n*0.9 + m*0.8;                    // jitter ampio: nessuna riga/colonna visibile
   float l = length(off)/0.75; off /= sqrt(1. + l*l*l*l);          // morbido, mai oltre 0.75 cella dal centro
+  // turbolenza interna (curl noise): flusso continuo e coerente su scala di alcune celle, fase propria per particella.
+  // E' smorzata dove la cella e' sul contorno o su un arto sottile (aE basso): li' le particelle restano ferme e la sagoma resta
+  // nitida; dentro il corpo (aE alto) possono spostarsi fino a ~1.6 celle, quindi non escono mai dalla sagoma in movimento.
+  float inner = smoothstep(0.3, 0.8, aE_);
+  // scala spaziale ampia (~100-170 px) e tempo lento: flusso sinuoso, nessun tremolio
+  vec2 fl = curl2(aCell*0.0065, uTime*0.11*uFloat) * 0.8 + curl2(aCell*0.016 + r.xy*0.3 + 9.1, uTime*0.19*uFloat + 3.7) * 0.3;
+  vec2 mv = fl * uMicro * inner * 2.6;
+  float ml = length(mv); mv *= 3.0 / (3.0 + ml) ;                  // limite morbido (~3 celle): restano nel corpo
+  off += mv;
   vec2 pos = aCell + off*uCellSz;
   gl_Position = vec4(pos.x/uRes.x*2.-1., 1.-pos.y/uRes.y*2., 0., 1.);
-  // polvere finissima come in ref_1 / ref_7: quasi tutti i granuli di ~1-2px, rari quelli piu' morbidi
-  float sz = 0.55 + 0.35*r.z + 0.9*r.z*r.z*r.z*r.z;
-  sz *= mix(0.5, 1.25, smoothstep(0.1, 0.95, aE_));       // perimetro: grani piu' piccoli; centro: piu' presenti
-  gl_PointSize = max(1.2, uSize * sz * uDpr);
-  // porosita' organica: zone piu' fitte e piu' rade a bassa frequenza (interno "vellutato" come ref_7)
+  // eterogeneita': ogni particella ha un moltiplicatore di diametro persistente (casuale r.z + noise spaziale lento), cosi' piccole e grandi
+  // convivono. Nel corpo (w=1) varia 0.55x..1.75x; sul contorno (w=0) torna a ~1x per non spezzare il bordo.
+  float w = smoothstep(0.3, 0.8, aE_);
+  float u = clamp(0.75*r.z + 0.25*vnoise(aCell*0.02 + vec2(5.3, t*0.6)), 0., 1.);
+  float sizeMul = mix(1.0, mix(0.55, 1.75, u*u*(3.-2.*u)), w);
+  float sz = 0.95 * sizeMul * mix(0.75, 1.1, smoothstep(0.1, 0.95, aE_));
+  gl_PointSize = max(1.8, uSize * sz * 1.7 * uDpr);
+  // porosita' organica a bassa frequenza + opacita' individuale (0.30..1.0 nel corpo, >=0.8 sul contorno) con respiro lento per particella
   float tone = vnoise(aCell*0.012 + vec2(t*1.5, -t)) * 0.55 + vnoise(aCell*0.045 - vec2(t, t*0.7)) * 0.45;
-  float op = (0.4 + 0.9*tone) * (0.75 + 0.25*fract(r.x*17.3));
+  float ai = mix(0.30, 1.0, fract(r.x*17.3 + 0.37));
+  ai *= 0.88 + 0.12*sin(uTime*0.35*uFloat + r.y*40.);
+  ai = mix(0.8, ai, w);
+  float op = (0.7 + 0.5*tone) * ai;
   vec3 c = mix(uBody, uGrain, step(0.92, fract(r.y*13.7))*0.5);
   c = mix(c, uBody*1.2, smoothstep(0.55, 1., aE_)*0.55);
-  vCol = vec4(c, clamp(aE_*op*1.1, 0., 0.95));
+  vCol = vec4(c, clamp(aE_*op*1.15, 0., 0.97));
 }`;
 
 const S_VS = `#version 300 es
@@ -204,7 +261,7 @@ export class Renderer {
     const p = this.pp.u;
     gl.uniform2f(p.uRes, W, H); gl.uniform1f(p.uTime, time); gl.uniform1f(p.uFlow, cfg.flowSpeed); gl.uniform1f(p.uDens, dens);
     gl.uniform1f(p.uSize, size); gl.uniform1f(p.uDpr, this.dpr); gl.uniform3fv(p.uGrain, pal.grain); gl.uniform3fv(p.uBody, pal.body);
-    gl.uniform1f(p.uG, ps.G); gl.uniform1i(p.uNT, ps.nT); gl.uniform4fv(p['uT[0]'] || null, ps.uT);
+    gl.uniform1f(p.uG, ps.G); gl.uniform1i(p.uNT, ps.nT); gl.uniform4fv(p['uT[0]'] || null, ps.uT); gl.uniform1fv(p['uTw[0]'] || null, ps.uTw);
     gl.drawArrays(gl.POINTS, 0, ps.N);
 
     if (ps.nS && ps.nD) {                                  // duplicazione: particelle che scorrono dalle sagome esistenti alla nuova
@@ -223,7 +280,7 @@ export class Renderer {
     gl.uniform1i(c.uNT, ps.nT); gl.uniform4fv(c['uT[0]'] || null, ps.uT); gl.uniform2f(c.uRes, W, H); gl.uniform2f(c.uCellSz, ps.cellW, ps.cellH); gl.uniform1f(c.uTime, time); gl.uniform1f(c.uFloat, cfg.floatSpeed);
     gl.uniform1f(c.uSize, Math.max(1.2, (0.55 + 1.5 * cfg.grainSize * (H / 1080)))); gl.uniform1f(c.uDpr, this.dpr);
     gl.uniform3fv(c.uBody, pal.body); gl.uniform3fv(c.uGrain, pal.grain);
-    gl.uniform1f(c.uCore, cfg.coreDens);
+    gl.uniform1f(c.uCore, cfg.coreDens); gl.uniform1f(c.uMicro, cfg.microAmp ?? 1);
     gl.drawArraysInstanced(gl.POINTS, 0, ps.nc, 4);   // 4 strati: base + 3 micro-particelle extra nel nucleo
   }
 }
