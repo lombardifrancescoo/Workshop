@@ -79,7 +79,7 @@ const synth = n("{0 3 1 4 2}%8")
   .s("sawtooth")   // più armoniche del square: si stacca meglio da chitarra e tastiera
   .lpf(sine.range(1400, 4200).slow(16))
   .decay(.25).sustain(0).release(.05)
-  .gain(.5)
+  .gain(1.3)
   .pan(sine.range(.3, .7).slow(4))
   .delay(.25).delaytime(.242)
   .orbit(5)

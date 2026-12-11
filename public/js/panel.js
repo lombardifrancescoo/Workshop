@@ -31,6 +31,7 @@ const SLIDERS = [
   ['Hold su occlusione (ms)', 'HOLD_MS', 0, 15000, 250],
   ['Sovrapposizione per occlusione', 'OCCLUSION_OVERLAP_MIN', 0.05, 1, 0.05],
   ['Mani ed effetti', null],
+  ['Inizio effetti (vicinanza)', 'FX_START', 0, 0.85, 0.01],
   ['Intensità effetti', 'FX_INTENSITY', 0, 1.5, 0.05],
 ];
 

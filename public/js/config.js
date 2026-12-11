@@ -39,6 +39,7 @@ export const DEFAULTS = {
   VOLUME_CURVE: 1.4,   // esponente della curva di prossimita' (1 = smoothstep, >1 = piu' ripida verso il vicino)
   HOLD_MS: 4000,       // quanto tempo uno strumento resta congelato se la sua persona e' coperta da un'altra
   OCCLUSION_OVERLAP_MIN: 0.30, // quota dell'area della persona persa coperta dalla persona piu' vicina
+  FX_START: 0.65,          // gli effetti iniziano solo quando la vicinanza (0 lontano … 1 vicino) supera questo valore
   FX_INTENSITY: 1.0,       // intensita' (wet) di tutti gli effetti: 0 = nessun effetto, 1 = default, >1 = piu' estremi
   detectFps: 25,
   mirror: true,

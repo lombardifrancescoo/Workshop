@@ -141,10 +141,6 @@ function realSources(app, t) {
   }
   return out;
 }
-// test senza webcam: N persone finte, tutte a media distanza
-function manualSources(n) {
-  return Array.from({ length: n }, (_, i) => ({ id: 'm' + i, hits: 1e9, present: true, box: { cx: (i + 0.5) / n, cy: 0.5, w: 0.15, h: 0.5 } }));
-}
 
 // ─────────────── Mani → effetti ───────────────
 // Vicinanza = intensita' (0..1): effetto 1 = primo di FX_MAP, effetto 2 = secondo (vedi FX_MAP). Il valore va ai nodi con una rampa morbida.
@@ -156,6 +152,13 @@ function setFx(a, r, l) {
   if (a.fr !== r) { a.fr = r; er?.set(r * I); }
   if (a.fl !== l) { a.fl = l; if (el) el.set(l * I); else if (a.k === 'keys') fxKeys.target = l * Math.min(1, I); }
   chips[a.k].dataset.r = r > 0.05 ? '1' : '0'; chips[a.k].dataset.l = l > 0.05 ? '1' : '0';
+}
+
+// Gli effetti seguono la vicinanza alla webcam ma partono tardi: restano a zero finché la figura non è già vicina
+// (proxOf < FX_START), poi crescono fino al massimo. L'effetto 2 parte un po' dopo il primo (FX_START + 0.15).
+function fxFromProximity(a) {
+  const t = proxOf(a.box.h), s = Math.min(0.85, num(cfgv().FX_START, 0.65));
+  setFx(a, Math.round(smoothstep(s, 1, t) * 20) / 20, Math.round(smoothstep(s + 0.15, 1, t) * 20) / 20);
 }
 
 function releaseAssignment(a) {
@@ -229,19 +232,88 @@ function updatePeople(sources, now) {
     if (a.hold) continue;
     const src = a.id != null ? byId.get(a.id) : null;
     if (!src || !src.present) continue;
-    // niente mani: gli effetti seguono la vicinanza alla webcam (come il volume). Effetto 1 cresce subito, effetto 2 solo da meta' strada.
-    const t = proxOf(a.box.h);
-    setFx(a, Math.round(t * 20) / 20, Math.round(smoothstep(0.5, 1, t) * 20) / 20);
+    fxFromProximity(a);
   }
   audio.count = assignments.length;
 }
 
-let manual = null; // tasti 0-5 per testare senza webcam; Esc torna alla webcam
+// ─────────────── Controllo manuale da tastiera ───────────────
+// Tasti 1-5 = accendono/spengono singolarmente Basso, Tastiera, Batteria, Chitarra, Synth (stessi fade del controllo
+// da webcam, stesso tempo del brano); 0 = spegne tutto; Esc = torna al controllo da webcam.
+// In modalità manuale la webcam non decide più gli strumenti. Il pannello mixer (tasto M) simula la distanza di ogni
+// persona: volume ed effetti seguono la stessa curva di prossimità usata con la webcam.
+let manual = false;
+const dist = Object.fromEntries(ORDER.map(k => [k, 1]));   // distanza simulata 0 = lontano … 1 = vicino (default: volume massimo)
+const hOf = d => { const c = cfgv(), lo = num(c.PROX_MIN_H, 0.3), hi = num(c.PROX_MAX_H, 0.7); return lo + d * (hi - lo); };
+const mixUI = {};   // k → { row, range, out } (costruito sotto)
+function setManual(on) {
+  if (manual === on) return;
+  manual = on;
+  if (on) for (const a of [...assignments]) releaseAssignment(a);          // si parte da silenzio: ogni tasto aggiunge uno strumento
+  else { for (const a of [...assignments]) releaseAssignment(a); presentSince.clear(); }   // torna alla webcam: riparte da zero
+  audio.count = assignments.length;
+}
+function toggleInstrument(k) {
+  setManual(true);
+  const a = assignments.find(x => x.k === k);
+  if (a) releaseAssignment(a);
+  else {
+    const level = levelFor(hOf(dist[k]));
+    assignments.push({ k, id: null, box: { cx: 0.5, cy: 0.5, w: 0.2, h: hOf(dist[k]) }, hits: 0, level, enteredAt: performance.now(), missingSince: null, hold: false });
+    fadeTo(k, level, FADE_IN_MS); audio.on[k] = true; paintChip(k, true, false);
+  }
+  audio.count = assignments.length;
+  paintMix();
+}
+// modalità manuale: volume ed effetti di ogni strumento acceso seguono la sua distanza simulata
+function manualStep(now) {
+  for (const a of assignments) {
+    a.box.h = hOf(dist[a.k]);
+    if (now - a.enteredAt >= FADE_IN_MS) {
+      const tgt = levelFor(a.box.h);
+      if (Math.abs(tgt - a.level) > PROX_STEP) { a.level = tgt; fadeTo(a.k, tgt, PROX_FADE_MS); }
+    }
+    fxFromProximity(a);
+  }
+}
+
+// ─────────────── Pannello mixer (tasto M) ───────────────
+// Per ogni strumento: interruttore on/off e slider della distanza simulata (da lontano a vicino), con il volume risultante.
+const mix = document.createElement('div');
+mix.id = 'mix';
+mix.innerHTML = '<h3>Mixer <small>M per chiudere · Esc = webcam</small></h3>' + ORDER.map((k, i) =>
+  `<div class="mrow" data-k="${k}"><button type="button" title="Accendi/spegni (tasto ${i + 1})">${chips[k].textContent}</button>` +
+  `<input type="range" min="0" max="1" step="0.01" value="${dist[k]}"><span class="mv">–</span></div>`).join('') +
+  '<p>Distanza simulata: sinistra = lontano (volume basso), destra = vicino (volume alto).</p>';
+document.body.appendChild(mix);
+for (const k of ORDER) {
+  const row = mix.querySelector(`[data-k="${k}"]`), range = row.querySelector('input'), out = row.querySelector('.mv');
+  mixUI[k] = { row, range, out };
+  row.querySelector('button').addEventListener('click', () => toggleInstrument(k));
+  range.addEventListener('input', () => {
+    dist[k] = Number(range.value);
+    if (!manual) { setManual(true); }                                   // toccare uno slider passa al controllo manuale
+    if (!assignments.some(a => a.k === k)) toggleInstrument(k);          // e accende lo strumento se era spento
+    paintMix();
+  });
+  range.addEventListener('change', () => range.blur());                 // i tasti 1-5 devono continuare a funzionare
+}
+function paintMix() {
+  for (const k of ORDER) {
+    const on = assignments.some(a => a.k === k);
+    mixUI[k].row.classList.toggle('on', on);
+    mixUI[k].out.textContent = on ? 'vol ' + levelFor(hOf(dist[k])).toFixed(2) : 'spento';
+  }
+}
+paintMix();
 
 addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') return;          // non interferire con il pannello colori (tasto H)
-  if (e.key === 'Escape') manual = null;
-  else if (/^[0-5]$/.test(e.key)) manual = Number(e.key);
+  if (e.key === 'm' || e.key === 'M') { mix.classList.toggle('open'); return; }
+  if (!audio.started) return;
+  if (e.key === 'Escape') { setManual(false); paintMix(); }
+  else if (e.key === '0') { setManual(true); for (const a of [...assignments]) releaseAssignment(a); audio.count = 0; paintMix(); }
+  else if (/^[1-5]$/.test(e.key)) toggleInstrument(ORDER[Number(e.key) - 1]);
   else if (e.key === 'i' || e.key === 'I') document.getElementById('hud').classList.toggle('hidden');
 });
 
@@ -251,7 +323,7 @@ function tick() {
   const app = window.app;
   if (app) {
     app.audio = audio;
-    if (audio.started) updatePeople(manual !== null ? manualSources(manual) : realSources(app, now / 1000), now);
+    if (audio.started) { if (manual) manualStep(now); else updatePeople(realSources(app, now / 1000), now); }
   }
   fxKeys.cur += (fxKeys.target - fxKeys.cur) * (1 - Math.exp(-dt / 0.3));   // transizione morbida del sustain
   globalThis.__fx.keysSustain = fxKeys.cur;
