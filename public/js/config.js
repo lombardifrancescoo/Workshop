@@ -33,9 +33,9 @@ export const DEFAULTS = {
   grace: 0.5,          // secondi di tolleranza prima di considerare uscita
   audioReact: 1.0,     // quanto la musica modula la grafica (0 = per niente)
   // volume per prossimita' (altezza bbox della persona = vicinanza alla webcam) e hold su occlusione
-  PROX_MIN_H: 0.55,    // altezza bbox (0-1) sotto cui lo strumento sta al volume minimo
+  PROX_MIN_H: 0.50,    // altezza bbox (0-1) sotto cui lo strumento sta al volume minimo
   PROX_MAX_H: 0.95,    // altezza bbox sopra cui lo strumento sta al volume massimo
-  VOLUME_MIN: 0.04,    // volume dello strumento di una persona lontana: basso ma ancora udibile
+  VOLUME_MIN: 0.02,    // volume dello strumento di una persona lontana: basso ma ancora udibile
   VOLUME_MAX: 1.35,    // volume dello strumento di una persona vicina (oltre 1: il master ha un limiter)
   VOLUME_CURVE: 2.0,   // esponente della curva di prossimita' (1 = smoothstep, >1 = piu' ripida verso il vicino)
   HOLD_MS: 4000,       // quanto tempo uno strumento resta congelato se la sua persona e' coperta da un'altra
@@ -49,7 +49,7 @@ export const DEFAULTS = {
 };
 
 const KEY = 'corridoio-installazione-v2';
-const VER = 6;   // v3: densita' piu' ariosa (cellPx 3.5, coreDens 1.3) + turbolenza: i valori salvati di questi due parametri vengono riportati ai nuovi default
+const VER = 7;   // v3: densita' piu' ariosa (cellPx 3.5, coreDens 1.3) + turbolenza: i valori salvati di questi due parametri vengono riportati ai nuovi default
 
 export function loadConfig() {
   const cfg = JSON.parse(JSON.stringify(DEFAULTS));
