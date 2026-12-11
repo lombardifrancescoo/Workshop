@@ -15,20 +15,8 @@ export const DEFAULT_COLORS = [   // [base nera, alone scuro, grana sfondo, gran
 ];
 
 export const DEFAULTS = {
-  particles: 60000,    // particelle della grana di sfondo
-  cellPx: 3,           // passo della griglia di grana delle sagome (px): 1 particella per cella
-  edgeGrad: 2.2,       // gradiente centro->bordo della point cloud (alto = bordo piu' rado)
-  coreDens: 2.0,       // densita' del nucleo: micro-particelle extra dove coreDepth e' alto (0.5x..3x)
-  haloInt: 0.4,        // intensita' degli aloni colorati dello sfondo
-  floatSpeed: 1.0,     // velocita' della fluttuazione lenta dentro la cella
-  bgDensity: 1.0,      // densita' grana di sfondo
-  grainSize: 1.0,      // dimensione dei punti
-  flowSpeed: 1.0,      // velocita' del fluire dello sfondo
-  haze: 0.35,          // nebbia che dà corpo alla sagoma
   sizeStart: 0.30,     // altezza bbox (0-1) a cui inizia la formazione
   sizeFull: 0.70,      // altezza bbox a cui la sagoma e' completa
-  trailLife: 3.0,      // persistenza scia (s)
-  colorTime: 1.2,      // durata transizione colore (s)
   grace: 0.5,          // secondi di tolleranza prima di considerare uscita
   audioReact: 1.0,     // quanto la musica modula la grafica (0 = per niente)
   // volume per prossimita' (altezza bbox della persona = vicinanza alla webcam) e hold su occlusione

@@ -5,21 +5,6 @@ const SLIDERS = [
   ['Formazione', null],
   ['Inizio formazione (altezza)', 'sizeStart', 0.05, 0.9, 0.01],
   ['Sagoma completa (altezza)', 'sizeFull', 0.1, 1, 0.01],
-  ['Particelle', null],
-  ['Grana di sfondo (particelle)', 'particles', 10000, 200000, 5000, 'realloc'],
-  ['Densità point cloud (passo px, meno = più fitta)', 'cellPx', 2, 8, 0.5],
-  ['Gradiente centro-bordo', 'edgeGrad', 0.2, 6, 0.05],
-  ['Densità centro sagoma', 'coreDens', 0.5, 3, 0.1],
-  ['Intensità aloni sfondo', 'haloInt', 0, 1, 0.02],
-  ['Velocità fluttuazione sagome', 'floatSpeed', 0.1, 3, 0.05],
-  ['Densità grana sfondo', 'bgDensity', 0.1, 1, 0.05],
-  ['Dimensione grana', 'grainSize', 0.4, 2.5, 0.05],
-  ['Nebbia nelle sagome', 'haze', 0, 1, 0.05],
-  ['Velocità flusso sfondo', 'flowSpeed', 0.1, 3, 0.05],
-  ['Scia', null],
-  ['Persistenza scia (s)', 'trailLife', 0.3, 8, 0.1],
-  ['Colore', null],
-  ['Transizione colore (s)', 'colorTime', 0.2, 3, 0.1],
   ['Musica', null],
   ['Reattività alla musica', 'audioReact', 0, 2, 0.05],
   ['Volume per prossimità', null],
@@ -55,10 +40,10 @@ export function buildPanel(app) {
   }
 
   // --- colori
-  sec('Colori (sfondo A · sfondo B · grana · sagoma)');
+  sec('Colori per persona (1ª = viola … 5ª = rosso): il sistema usa i due colori più vivi di ogni riga');
   cfg.colors.forEach((cols, si) => {
     const row = document.createElement('div'); row.className = 'colrow';
-    row.innerHTML = `<span>${STATE_NAMES[si]}</span>`;
+    row.innerHTML = `<span>Persona ${si + 1} · ${STATE_NAMES[si].replace(/ \(.*\)/, '')}</span>`;
     cols.forEach((hex, ci) => {
       const wrap = document.createElement('span'); wrap.className = 'cw';
       const c = document.createElement('input'); c.type = 'color'; c.value = hex;

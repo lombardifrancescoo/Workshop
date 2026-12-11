@@ -8,6 +8,7 @@ import { initStrudel, evaluate, samples, getAudioContext, getSuperdoughAudioCont
 import { registerSoundfonts } from '@strudel/soundfonts';
 import song from './song.strudel.js?raw';
 import { FX_MAP } from './effects.js';
+import './flowfield.js';   // particelle GPGPU flow field per le sagome (tasto P: torna alla grana originale)
 
 // La grafica (public/js/main.js) è caricata da index.html con un suo <script> e pubblica window.app:
 // sta in public/ perché il worker classico e i modelli MediaPipe vanno serviti così come sono, senza bundling.

@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@strudel/soundfonts": "^1.4.0",
-    "@strudel/web": "^1.4.0"
+    "@strudel/web": "^1.4.0",
+    "three": "^0.174.0"
   },
   "devDependencies": {
     "vite": "^6.0.11"
