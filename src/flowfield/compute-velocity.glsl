@@ -20,6 +20,8 @@ uniform float uMorphStrength;
 uniform vec4 uMovers[5];      // persone: xy = centro (mondo), z = raggio d'influenza, w = attiva (0/1)
 uniform vec3 uMoverVel[5];    // velocita' delle persone (unita' mondo / s)
 uniform float uOwnFlow;       // quanto resta del flusso/turbolenza sulle particelle che formano una persona (0..1)
+uniform float uOwnDamping;    // smorzamento sulle particelle di una persona (alto = sagoma ferma, segue con un po' di ritardo)
+uniform float uOwnWind;       // quanto il vento delle persone muove le particelle di una persona
 uniform float uOwnMorph;      // moltiplicatore della forza che le tiene sulla sagoma
 
 #include ../includes/simplexNoise4d.glsl
@@ -87,7 +89,7 @@ void main()
         {
             float d = length(particle.xy - mv.xy);
             if(d < mv.z)
-                velocity.xyz += uMoverVel[m] * smoothstep(mv.z, 0.0, d) * uWindStrength * mix(1.0, 0.12, own) * uDeltaTime;   // le particelle della persona seguono gia' il corpo: il vento muove soprattutto la nuvola e le altre persone
+                velocity.xyz += uMoverVel[m] * smoothstep(mv.z, 0.0, d) * uWindStrength * mix(1.0, uOwnWind, own) * uDeltaTime;   // le particelle della persona seguono gia' il corpo: il vento muove soprattutto la nuvola e le altre persone
         }
     }
 
@@ -124,7 +126,7 @@ void main()
     }
 
     // Damping
-    velocity.xyz *= (1.0 - uDamping * uDeltaTime);
+    velocity.xyz *= (1.0 - mix(uDamping, uOwnDamping, own) * uDeltaTime);
 
     gl_FragColor = velocity;
 }

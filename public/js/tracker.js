@@ -6,8 +6,8 @@ import { countPeople } from './headcount.js';
 // oppure essere nascosta da un'altra persona (quando le sagome si fondono il detector ne vede una sola).
 const EDGE_MARGIN = 0.08;   // fascia (8% della larghezza) vicino a sinistra/destra = "bordo"
 const OCC_OVERLAP = 0.3;    // intersezione / area del box piu' piccolo per dire "nascosta da un altro"
-const OCC_TTL = 8;          // s: persa dentro una sagoma fusa piu' larga di una persona, aspetta che si separino
-const GAP_TTL = 1.5;        // s: persa in mezzo al frame senza una sagoma fusa davanti (buco del detector)
+const OCC_TTL = 600;        // s: persa perche' NASCOSTA da un'altra figura: resta li' finche' non riappare (esce solo dal lato dell'inquadratura)
+const GAP_TTL = 2.0;        // s: persa in mezzo al frame senza una sagoma fusa davanti (buco del detector): la point cloud resta com'e' per 2 s
 const WIDE = 1.3;           // la sagoma che la copre deve essere almeno 1.3x piu' larga di lei: altrimenti non e' una fusione
 const HELD_GATE = 0.05;     // il raggio di ricerca di una persona "tenuta" cresce di 0.05/s…
 const HELD_GATE_MAX = 0.3;  // …fino a +0.3
@@ -33,6 +33,8 @@ export class Slot {
     this.core = new Float32Array(GW * GH); this.dirty = false;   // campo di densita' interno 0..1 (ricalcolato a ogni nuova maschera)
     this.dense = new Uint8Array(GW * GH);  // maschera morbida (0..255) campionata dalla griglia di grana
     this.bx0 = 0; this.bx1 = 1; this.by0 = 0; this.by1 = 1; this.cx0 = 0.5;   // bbox ultimo rilevamento; cx0 = centro al momento della perdita
+    // ultima maschera INTERA (non tagliata dal bordo): quando la persona esce dal lato, la sagoma che continua a uscire e' questa
+    this.idx2 = new Uint16Array(GW * GH); this.val2 = new Uint8Array(GW * GH); this.n2 = 0;
     this.reset();
   }
   buildMaps() {
@@ -46,6 +48,7 @@ export class Slot {
     this.n = 0; this.hits = 0; this.matched = false;
     this.cx = 0.5; this.cy = 0.5; this.h = 0.1; this.w = 0.1; this.vx = 0; this.vy = 0;
     this.lastSeen = 0; this.exitT = 0; this.held = false; this.need = NEW_HITS;
+    this.n2 = 0; this.clipped = false;
   }
 }
 
@@ -99,7 +102,21 @@ export class Tracker {
 
   _alloc() { for (const s of this.slots) if (s.state === 'free') return s; return null; }  // la sesta persona e oltre: ignorata
 
+  // Parte l'uscita dal lato: la sagoma INTERA (ultima maschera non tagliata dal bordo) continua a muoversi verso l'esterno
+  // alla velocita' della persona, e le particelle la seguono fuori dallo schermo invece di restare ammassate sul bordo.
+  _startExit(s, dir, now) {
+    if (s.n2 > 0) {
+      s.idx.set(s.idx2.subarray(0, s.n2)); s.val.set(s.val2.subarray(0, s.n2)); s.n = s.n2; s.buildMaps();
+      s.cx0 = s.scx; s.cx = s.scx + s.vx * Math.min(1, now - s.sT);
+      s.bx0 = s.sbx0; s.bx1 = s.sbx1; s.by0 = s.sby0; s.by1 = s.sby1;
+    } else s.cx0 = s.cx;
+    s.state = 'exiting'; s.exitT = 0; s.held = false;
+    s.vx = dir * Math.max(0.12, Math.abs(s.vx)); s.vy = 0;
+  }
+
   _apply(s, d, now, merged) {
+    const clipped = d.x0 <= 0.012 || d.x1 >= 0.988;               // la sagoma tocca il lato dell'inquadratura
+    if (s.state === 'exiting' && clipped) { s.lastSeen = now; s.matched = true; return; }   // sta ancora uscendo: la sagoma continua da sola
     const dtd = Math.max(0.016, now - s.lastSeen);
     s.idx.set(d.idx); s.val.set(d.val); s.n = d.n; s.buildMaps();
     s.bx0 = d.x0; s.bx1 = d.x1; s.by0 = d.y0; s.by1 = d.y1;
@@ -111,8 +128,15 @@ export class Tracker {
       s.vx += ((ncx - s.cx) / dtd - s.vx) * 0.3; s.vy += ((ncy - s.cy) / dtd - s.vy) * 0.3;
       s.cx += (ncx - s.cx) * a; s.cy += (ncy - s.cy) * a; s.h += (nh - s.h) * a; s.w += (nw - s.w) * a;
     }
-    s.hits++; s.lastSeen = now; s.matched = true; s.held = false;
+    s.hits++; s.lastSeen = now; s.matched = true; s.held = false; s.clipped = clipped;
+    if (!clipped && !merged) {                                    // snapshot della sagoma intera (serve se esce dal lato)
+      s.idx2.set(d.idx); s.val2.set(d.val); s.n2 = d.n; s.scx = s.cx; s.sT = now; s.sbx0 = d.x0; s.sbx1 = d.x1; s.sby0 = d.y0; s.sby1 = d.y1;
+    }
     if (s.state === 'exiting') { s.state = 'active'; s.exitT = 0; }   // e' rientrata
+    if (clipped && s.state === 'active' && s.hits >= MATURE_HITS) {   // tagliata dal bordo e si muove verso l'esterno: sta uscendo
+      const dir = d.x0 <= 0.012 ? -1 : 1;
+      if (s.vx * dir > 0.05) this._startExit(s, dir, now);
+    }
     if (s.state === 'tentative' && s.hits >= s.need) s.state = 'active';
   }
 
@@ -158,20 +182,22 @@ export class Tracker {
       if ((s.state === 'tentative' || (s.state === 'active' && s.hits < MATURE_HITS)) && !s.matched && now - s.lastSeen > 0.25) s.reset();   // frammenti/falsi positivi: spariscono subito, niente hold
       else if (s.state === 'active' && !s.matched) {
         const bx0 = s.cx - s.w / 2, bx1 = s.cx + s.w / 2, by0 = s.cy - s.h / 2, by1 = s.cy + s.h / 2;
-        const atEdge = bx0 <= EDGE_MARGIN || bx1 >= 1 - EDGE_MARGIN;
-        // "coperta" solo se c'e' una sagoma che la contiene ed e' abbastanza larga da essere due persone insieme
+        const dirE = bx0 <= EDGE_MARGIN && (bx1 >= 1 - EDGE_MARGIN ? s.cx < 0.5 : true) ? -1 : 1;
+        const atEdge = (bx0 <= EDGE_MARGIN || bx1 >= 1 - EDGE_MARGIN) && (s.clipped || s.vx * dirE > 0.03);   // vicina al bordo E diretta verso l'esterno
+        // "coperta" = nascosta da un'altra figura: sagoma fusa piu' larga che la contiene, oppure un'altra figura visibile che si sovrappone al suo ultimo box
         let covered = false;
         for (let di = 0; di < nd && !covered; di++) {
           const d = dets[di];
           covered = d.x1 - d.x0 >= WIDE * s.w && ovl(bx0, by0, bx1, by1, d.x0, d.y0, d.x1, d.y1) >= OCC_OVERLAP;
         }
-        s.held = !atEdge;                                           // al bordo esce, altrimenti la teniamo
-        const ttl = atEdge ? cfg.grace : covered ? OCC_TTL : GAP_TTL;
-        if (now - s.lastSeen > ttl) {    // la sagoma prosegue verso il bordo piu' vicino, ancorata alla maschera
-          s.state = 'exiting'; s.exitT = 0; s.held = false; s.cx0 = s.cx;
-          const dir = Math.abs(s.vx) > 0.04 ? Math.sign(s.vx) : (s.cx < 0.5 ? -1 : 1);
-          s.vx = dir * Math.max(0.12, Math.abs(s.vx)); s.vy = 0;
+        for (let k = 0; k < MAXP && !covered; k++) {
+          const o = S[k]; if (o === s || o.state !== 'active') continue;
+          covered = ovl(bx0, by0, bx1, by1, o.cx - o.w / 2, o.cy - o.h / 2, o.cx + o.w / 2, o.cy + o.h / 2) >= 0.2;
         }
+        // priorita': nascosta -> resta (niente uscita); esce dal lato -> la sagoma esce; altrimenti persa in mezzo al frame -> tenuta GAP_TTL e poi sparisce sul posto
+        s.held = covered || !atEdge;
+        const ttl = covered ? OCC_TTL : atEdge ? 0.25 : GAP_TTL;
+        if (now - s.lastSeen > ttl) { if (atEdge && !covered) this._startExit(s, dirE, now); else s.reset(); }
       }
       if (s.state === 'active') {
         s.ft = Math.max(s.ft, smooth(cfg.sizeStart, cfg.sizeFull, s.h));

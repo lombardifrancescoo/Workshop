@@ -9,6 +9,8 @@ uniform float uMouseAspect;
 uniform float uSuckAmount;
 uniform float uMouseTrail;
 uniform float uDecayRate;
+uniform float uOwnFollow;   // 1/s: velocita' con cui una particella di persona raggiunge il suo bersaglio (esponenziale: nessun rimbalzo)
+uniform float uJoinFollow;  // idem per le particelle che stanno entrando dalla nuvola (piu' lento: si vede il flusso)
 
 #include ../includes/simplexNoise4d.glsl
 
@@ -26,6 +28,23 @@ void main()
     float time = uTime * 0.2;
     vec2 uv = gl_FragCoord.xy / resolution.xy;
     vec4 particle = texture(uParticles, uv);
+
+    // Particella di una persona: niente ciclo di vita (niente scomparsa/rinascita sincronizzata). Resta visibile (a nel
+    // tratto pieno 0.1..0.7, con un valore diverso per particella) e segue il bersaglio con la molla del velocity shader.
+    // Se era una particella della nuvola gia' "morta", rientra dal punto in cui si trova (nessun teletrasporto).
+    vec4 baseP = texture(uBase, uv);
+    if(baseP.w > 0.5)
+    {
+        float a = particle.a >= 1.0 ? 0.0 : particle.a;
+        float hold = 0.1 + 0.55 * fract(uv.x * 91.7 + uv.y * 37.3);
+        particle.a = a + (hold - a) * min(1.0, uDeltaTime * 4.0);
+        particle.xyz += texture(uVelocity, uv).xyz * uDeltaTime;
+        // inseguimento esponenziale del bersaglio: critico per costruzione (mai overshoot), ritardo = 1/rate (~60 ms)
+        float rate = baseP.w > 0.8 ? uOwnFollow : uJoinFollow;
+        particle.xyz += (baseP.xyz - particle.xyz) * (1.0 - exp(-rate * uDeltaTime));
+        gl_FragColor = particle;
+        return;
+    }
 
     // Dead — respawn
     if(particle.a >= 1.0)
